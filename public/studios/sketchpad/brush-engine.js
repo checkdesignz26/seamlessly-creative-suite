@@ -705,11 +705,12 @@
     if (!settings || settings.engine !== 'raster') return false;
     if (brush.stamp || brush.nib || brush.path || brush.fx || brush.id === 'eraser' || brush.id === 'watercolour') return false;
     if (brush.taper === 'both' || brush.taperS != null || brush.taperE != null) return false;
-    if (Math.max(0, settings.wetMix || 0) >= 4) return false;
     if (!(settings.dryness > 0) && outlineInk(brush, Object.assign({}, settings, { pressureOpacity: 0 }))) return false; // plain solid ink is drawn as a joined outline instead
     return true;
   }
   function renderRasterInc(ctx, stroke, brush, settings, alphaMul) {
+    { const L0 = _rcLive, G0 = global.BrushEngine; // another repeat of a move that is already set up: nothing to work out, just paint
+      if (G0.livePrim && L0.S && L0.key === stroke.liveKey && (G0.livePhase === 1 || (G0.liveMove != null && L0.moveId === G0.liveMove))) return rasterIncPaint(ctx, L0, settings, alphaMul, G0.livePhase); }
     const m0 = ctx.getTransform(), LP = global.BrushEngine.livePrim;
     const m = LP ? new DOMMatrix([LP.a, LP.b, LP.c, LP.d, LP.e, LP.f]) : m0; // with tiling, the stroke lives in the first repeat's coordinates
     const sc = Math.max(0.05, Math.hypot(m.a, m.b));
@@ -725,14 +726,14 @@
     if (bw < 1 || bh < 1) return true;
     const se = Math.min(sc, Math.sqrt(4000000 / (bw * bh)));
     const pw = Math.max(1, Math.ceil(bw * se)), ph = Math.max(1, Math.ceil(bh * se));
-    const sig = [m.a, m.b, m.c, m.d, m.e, m.f, cw, ch, settings.size, settings.spacing, settings.dryness, stroke.color, brush.id].join('|');
+    const sig = [m.a, m.b, m.c, m.d, m.e, m.f, cw, ch, settings.size, settings.spacing, settings.dryness, settings.wetMix, stroke.color, brush.id].join('|');
     let L = _rcLive, fresh = false;
     if (L.key !== stroke.liveKey || L.sig !== sig || !L.S) {
       fresh = true;
       L.key = stroke.liveKey; L.sig = sig; L.done = 0;
       if (!L.S) { L.S = document.createElement('canvas'); L.R = document.createElement('canvas'); }
       L.S.width = pw; L.S.height = ph; L.R.width = pw; L.R.height = ph; // resizing also clears
-      L.bx = bx; L.by = by; L.se = se; L.pw = pw; L.ph = ph;
+      L.bx = bx; L.by = by; L.se = se; L.pw = pw; L.ph = ph; L.sx0 = Infinity; L.sy0 = Infinity; L.sx1 = -Infinity; L.sy1 = -Infinity;
     }
     const phase = global.BrushEngine.livePhase, mv = global.BrushEngine.liveMove;
     if (phase === 1 || (mv != null && L.moveId === mv && !fresh)) { return rasterIncPaint(ctx, L, settings, alphaMul, phase); } // another repeat of the same move: state is already updated
@@ -745,12 +746,32 @@
     const base = parseRgb(stroke.color || '#000000'), col = 'rgb(' + (base[0] | 0) + ',' + (base[1] | 0) + ',' + (base[2] | 0) + ')';
     S.setTransform(L.se, 0, 0, L.se, -L.bx * L.se, -L.by * L.se);
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    const wet = Math.max(0, Math.min(100, settings.wetMix || 0)) / 100 >= 0.04 ? Math.min(100, settings.wetMix) / 100 : 0;
+    if (wet > 0) { // colour pick-up: the stroke's colour drifts towards the paint under the brush (read from ONE small picture of the layer taken at the start of the stroke)
+      if (fresh) { L.cur = base.slice(); L.low = null; try { L.low = makeLow(global.BrushEngine.underlay.canvas.getContext('2d')); } catch (e) { L.low = null; } }
+    }
     for (let k = L.done; k < upto; k++) {
       const d = dabs[k];
-      stampDab(S, d.x, d.y, d.r, d.op, col, brush.hardness);
+      let colK = col;
+      if (wet > 0) {
+        if (k % 8 === 0 && L.low) {
+          const low = L.low; let sm = null;
+          const px = Math.round(d.x / low.k), py = Math.round(d.y / low.k);
+          if (px > 0 && py > 0 && px < low.lw - 1 && py < low.lh - 1) {
+            let r = 0, g = 0, bl = 0, a = 0;
+            for (let yy = -1; yy <= 1; yy++) for (let xx = -1; xx <= 1; xx++) { const q = ((py + yy) * low.lw + (px + xx)) * 4, al = low.data[q + 3] / 255; r += low.data[q] * al; g += low.data[q + 1] * al; bl += low.data[q + 2] * al; a += al; }
+            if (a > 0.5) sm = [r / a, g / a, bl / a, Math.min(1, a / 9)];
+          }
+          if (sm && sm[3] > 0.15) { const kk = Math.min(0.6, wet * 0.4 * sm[3]); L.cur = [L.cur[0] * (1 - kk) + sm[0] * kk, L.cur[1] * (1 - kk) + sm[1] * kk, L.cur[2] * (1 - kk) + sm[2] * kk]; }
+          L.cur = [L.cur[0] * 0.96 + base[0] * 0.04, L.cur[1] * 0.96 + base[1] * 0.04, L.cur[2] * 0.96 + base[2] * 0.04];
+        }
+        if (L.cur) colK = 'rgb(' + (L.cur[0] | 0) + ',' + (L.cur[1] | 0) + ',' + (L.cur[2] | 0) + ')';
+      }
+      stampDab(S, d.x, d.y, d.r, d.op, colK, brush.hardness);
       if (d.x - d.r < x0) x0 = d.x - d.r; if (d.x + d.r > x1) x1 = d.x + d.r;
       if (d.y - d.r < y0) y0 = d.y - d.r; if (d.y + d.r > y1) y1 = d.y + d.r;
     }
+    if (x1 > x0) { L.sx0 = Math.min(L.sx0, x0); L.sy0 = Math.min(L.sy0, y0); L.sx1 = Math.max(L.sx1, x1); L.sy1 = Math.max(L.sy1, y1); }
     if (fresh) { x0 = L.bx; y0 = L.by; x1 = L.bx + L.pw / L.se; y1 = L.by + L.ph / L.se; }
     L.done = Math.max(L.done, upto);
     if (!(x1 > x0)) return rasterIncPaint(ctx, L, settings, alphaMul, phase);
@@ -794,6 +815,7 @@
       ctx.save(); ctx.globalAlpha = a;
       for (let j = 0; j < list.length; j++) {
         const lx = D.lx + list[j][0] - me[0], ly = D.ly + list[j][1] - me[1];
+        if (lx > L.sx1 || ly > L.sy1 || lx + D.lw < L.sx0 || ly + D.lh < L.sy0) continue; // nothing of the stroke there
         const sx0 = Math.max(0, Math.floor((lx - L.bx) * L.se)), sy0 = Math.max(0, Math.floor((ly - L.by) * L.se));
         const sx1 = Math.min(L.pw, Math.ceil((lx + D.lw - L.bx) * L.se)), sy1 = Math.min(L.ph, Math.ceil((ly + D.lh - L.by) * L.se));
         if (sx1 <= sx0 || sy1 <= sy0) continue;

@@ -1623,7 +1623,7 @@ html.in-suite .suite-only{display:block!important}
   <div id="dockR" class="dock"></div>
 </div>
 <script src="native-bridge.js"></script>
-<script src="brush-engine.js?v=547"></script>
+<script src="brush-engine.js?v=548"></script>
 <script src="fonts.js"></script>
 <!-- Vendored unmodified: PolyBool v1.2.2 (MIT, Sean Connelly / voidqk, https://github.com/velipso/polybooljs)
      — the polygon union/intersect/difference engine behind Shape Tools (Merge/Subtract/Intersect).
@@ -1639,7 +1639,7 @@ const canvas=document.getElementById('canvas'),mainCtx=canvas.getContext('2d'),w
 try{if(/[?&]suite\b/.test(location.search)||window.self!==window.top)document.documentElement.classList.add('in-suite');}catch(e){}
 if(window.navigator.standalone)document.documentElement.classList.add('is-standalone');
 const W=1800,H=1800,TILE=780,C=(W-TILE)/2;let TW=TILE,TH=TILE,CX=C,CY=C; // TILE = the tile's LONG side (always 780); TW x TH is the real repeat tile (rectangular cards), centred on the canvas
-const APP_V='v547'; // keep in step with CACHE in sw.js
+const APP_V='v548'; // keep in step with CACHE in sw.js
 let viewLocked=(function(){try{return localStorage.getItem('sp-viewLock')==='1';}catch(e){return false;}})(); // Lock view: finger pan / pinch no longer move the canvas
 let rotLocked=(function(){try{return localStorage.getItem('sp-rotLock')!=='0';}catch(e){return true;}})();
 let zoom=1,panX=0,panY=0,rot=0,showTiling=true,showGuides=sessionStorage.getItem('sp-showGuides')==='1',layout='grid',mode='draw';
@@ -1862,6 +1862,18 @@ function liveDraw(draw,clear,bb){
   try{return liveDraw0(draw,clear,bb);}finally{BrushEngine.underlay=null;BrushEngine.livePrim=null;}
 }
 const liveTmp=document.createElement('canvas');liveTmp.width=1;liveTmp.height=1; // sheet for live tile repeats (see liveDraw0)
+// Every repeat whose copy of the drawing area can reach the screen (nearest first, at most 120), for the incremental Raster preview.
+let _incOffKey='',_incOffVal=null;
+function incLiveOffsets(M,pw,ph){
+  const key=[M.join(','),layout,TW,TH,pw,ph].join('|');if(key===_incOffKey&&_incOffVal)return _incOffVal;
+  const out=[];
+  for(let ix=-12;ix<=12;ix++)for(let iy=-12;iy<=12;iy++){
+    const [ox,oy]=tilePos(ix,iy),dx=M[0]*ox+M[2]*oy,dy=M[1]*ox+M[3]*oy;
+    if(Math.abs(dx)<pw+8&&Math.abs(dy)<ph+8)out.push([ox,oy,dx*dx+dy*dy]);
+  }
+  out.sort((a,b)=>a[2]-b[2]);
+  _incOffVal=out.slice(0,120).map(o=>[o[0],o[1]]);_incOffKey=key;return _incOffVal;
+}
 function liveDraw0(draw,clear,bb){
   if(!liveOvOn){if(clear)lctx.clearRect(0,0,W,H);draw(lctx);return;}
   const inc=!!BrushEngine.liveInc; // incremental Raster: stroke state is shared by all repeats, only the newly changed rectangle is copied to each
@@ -1869,7 +1881,8 @@ function liveDraw0(draw,clear,bb){
   if(cvn>1){const q=1/cvn,V=liveOvVm.M,tx=CX*(1-q),ty=CY*(1-q);M=[V[0]*q,V[1]*q,V[2]*q,V[3]*q,V[0]*tx+V[2]*ty+V[4],V[1]*tx+V[3]*ty+V[5]];} // Canvas Tiling: the live stroke is drawn in the small-copy scale
   if(clear){o.setTransform(1,0,0,1,0,0);o.clearRect(0,0,pw,ph);}
   const saved=ctx;
-  const offs=cvn>1?cvtLiveOffsets(cvn):((showTiling&&liveTilePreview)?offsets():[[0,0]]);
+  let offs=cvn>1?cvtLiveOffsets(cvn):((showTiling&&liveTilePreview)?offsets():[[0,0]]);
+  if(inc&&offs.length>1)offs=incLiveOffsets(M,pw,ph); // zoomed out, many more repeats are on screen than the usual 3x3: paint them all as you draw
   // Live repeats: paint the stroke ONCE into a small sheet and copy that sheet to every repeat position. (Drawing the whole
   // stroke again for each of the ~9-13 repeats made heavy brushes several times slower, and brushes that keep live state,
   // like watercolour, only came out right on the first copy.) Copies are placed on whole screen pixels.
