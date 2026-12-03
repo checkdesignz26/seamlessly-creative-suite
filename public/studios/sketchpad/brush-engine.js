@@ -100,7 +100,8 @@
     // -- Paint / Texture (raster-only, see file header) --
     { id: 'gouache', name: 'Gouache', family: 'paint', renderMode: 'vector',
       defaults: { size: 34, opacity: 95, smoothing: 15, pressureWidth: 35, pressureOpacity: 15, spacing: 14, engine: 'raster', wetMix: 35, dryness: 0 },
-      hardness: 0.8, jitter: 0.12, streaky: 0.06, taper: 'none' },
+      hardness: 0.86, jitter: 0.15, streaky: 0.03, taper: 'none',
+      pigmentVar: 0.15, edgeVar: 0.13, baseGrain: 0.065 }, // Gouache only: slow pigment shifts along the stroke, a slightly uneven edge, and a faint built-in paper grain (cheap: no extra stamping)
     { id: 'dryBrush', name: 'Dry Brush', family: 'paint', renderMode: 'vector',
       defaults: { size: 26, opacity: 85, smoothing: 10, pressureWidth: 40, pressureOpacity: 35, spacing: 8, engine: 'raster', wetMix: 12, dryness: 60 },
       hardness: 0.5, jitter: 0.3, streaky: 0.45, taper: 'none' },
@@ -656,13 +657,26 @@
     return data ? { data, lw, lh, k } : null;
   }
   // Turns a stroke into the list of dabs (same for live and saved strokes, so the live look matches the final one).
+  // Smooth, repeatable noise (0..1) for hand-painted variation. It depends only on the dab number, so a saved stroke and its live preview agree.
+  function vnoise(seed, t) {
+    const i = Math.floor(t), f = t - i, s = f * f * (3 - 2 * f);
+    const h = (n) => { const x = Math.sin((n + seed) * 127.1 + seed * 311.7) * 43758.5453; return x - Math.floor(x); };
+    return h(i) * (1 - s) + h(i + 1) * s;
+  }
+  function strokeSeed(id) { let h = 7; id = String(id || 'live'); for (let i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) % 9973; return h; }
+  // Lighten or darken an 'rgb(r,g,b)' colour a little (tint -1..1)
+  function tintStr(col, t) {
+    const m = /(\d+),\s*(\d+),\s*(\d+)/.exec(col); if (!m) return col;
+    const f = (c) => Math.max(0, Math.min(255, (t >= 0 ? c + (255 - c) * t : c * (1 + t)) | 0));
+    return 'rgb(' + f(+m[1]) + ',' + f(+m[2]) + ',' + f(+m[3]) + ')';
+  }
   function rasterDabs(stroke, brush, settings) {
     let spacingPx = Math.max(1, (settings.spacing / 100) * Math.max(4, settings.size));
     const narrow = Math.max(0.35, 1 - settings.pressureWidth / 100);
     spacingPx = Math.max(0.2, Math.min(spacingPx, settings.size * narrow * 0.6));
     spacingPx = Math.max(spacingPx, Math.min(settings.size * 0.25, 6)); // the scratch buffer saturates anyway, so fewer dabs look the same
     let pts = resample(stroke.points, spacingPx);
-    const rand = seededRandom(stroke.id || 'live');
+    const rand = seededRandom(stroke.id || 'live'), sd = strokeSeed(stroke.id);
     const n = pts.length, dabs = []; let tmulR = null;
     if (!(brush.jitter > 0) && !(brush.streaky > 0) && n > 1) { // keep the line joined where a taper or light pressure shrinks the dab below the dab spacing
       const P2 = [], T2 = [];
@@ -687,8 +701,13 @@
       if (brush.streaky > 0 && rand() < brush.streaky) return;
       let x = pt.x, y = pt.y;
       if (brush.jitter > 0) { const jr = radius * brush.jitter * 0.5; x += (rand() - 0.5) * jr; y += (rand() - 0.5) * jr; }
+      let tint = 0;
+      if (brush.pigmentVar > 0 || brush.edgeVar > 0) { // hand-painted variation (Gouache); other brushes skip this entirely
+        if (brush.edgeVar > 0) radius *= 1 + (vnoise(sd + 13, i / 5) - 0.5) * 2 * brush.edgeVar;
+        if (brush.pigmentVar > 0) tint = ((0.5 * vnoise(sd, i / 14) + 0.3 * vnoise(sd + 7, i / 5) + 0.2 * vnoise(sd + 21, i / 2)) - 0.5) * 2.3 * brush.pigmentVar;
+      }
       if (radius <= 0) return;
-      dabs.push({ x, y, r: radius, op, i });
+      dabs.push({ x, y, r: radius, op, i, tint });
       pSum += (pt.pressure == null ? 0.5 : pt.pressure);
       if (x - radius < minX) minX = x - radius; if (x + radius > maxX) maxX = x + radius;
       if (y - radius < minY) minY = y - radius; if (y + radius > maxY) maxY = y + radius;
@@ -705,7 +724,7 @@
     if (!settings || settings.engine !== 'raster') return false;
     if (brush.stamp || brush.nib || brush.path || brush.fx || brush.id === 'eraser' || brush.id === 'watercolour') return false;
     if (brush.taper === 'both' || brush.taperS != null || brush.taperE != null) return false;
-    if (!(settings.dryness > 0) && outlineInk(brush, Object.assign({}, settings, { pressureOpacity: 0 }))) return false; // plain solid ink is drawn as a joined outline instead
+    if (!(settings.dryness > 0) && !(brush.baseGrain > 0) && outlineInk(brush, Object.assign({}, settings, { pressureOpacity: 0 }))) return false; // plain solid ink is drawn as a joined outline instead
     return true;
   }
   function renderRasterInc(ctx, stroke, brush, settings, alphaMul) {
@@ -767,7 +786,7 @@
         }
         if (L.cur) colK = 'rgb(' + (L.cur[0] | 0) + ',' + (L.cur[1] | 0) + ',' + (L.cur[2] | 0) + ')';
       }
-      stampDab(S, d.x, d.y, d.r, d.op, colK, brush.hardness);
+      stampDab(S, d.x, d.y, d.r, d.op, d.tint ? tintStr(colK, d.tint) : colK, brush.hardness);
       if (d.x - d.r < x0) x0 = d.x - d.r; if (d.x + d.r > x1) x1 = d.x + d.r;
       if (d.y - d.r < y0) y0 = d.y - d.r; if (d.y + d.r > y1) y1 = d.y + d.r;
     }
@@ -784,7 +803,7 @@
     R.globalCompositeOperation = 'source-over';
     R.clearRect(px0, py0, dw, dh);
     R.drawImage(L.S, px0, py0, dw, dh, px0, py0, dw, dh);
-    const dry = Math.max(0, Math.min(100, settings.dryness || 0)) / 100;
+    const dry = Math.min(1, Math.max(0, Math.min(100, settings.dryness || 0)) / 100 + (brush.baseGrain || 0));
     if (dry > 0) {
       const mean = RD.pSum / Math.max(1, dabs.length);
       R.save();
@@ -932,10 +951,10 @@
       }
       const colStr = pk ? pk[k] : 'rgb(' + (cur[0] | 0) + ',' + (cur[1] | 0) + ',' + (cur[2] | 0) + ')';
       if (pkNew) pkNew.cols[k] = colStr;
-      stampDab(b, d.x, d.y, d.r, d.op, colStr, brush.hardness);
+      stampDab(b, d.x, d.y, d.r, d.op, d.tint ? tintStr(colStr, d.tint) : colStr, brush.hardness);
     });
     if (pkNew) _pkCache.set(stroke.points, pkNew);
-    const dry = Math.max(0, Math.min(100, settings.dryness || 0)) / 100;
+    const dry = Math.min(1, Math.max(0, Math.min(100, settings.dryness || 0)) / 100 + (brush.baseGrain || 0));
     if (dry > 0) {
       b.save(); b.setTransform(se, 0, 0, se, -bx * se, -by * se);
       b.globalCompositeOperation = 'destination-out';
@@ -1767,7 +1786,7 @@
     if (brush.id === 'watercolour' && settings && settings.engine === 'raster') { try { renderWatercolour(ctx, stroke, brush, settings, alphaMul); } catch (e) { try { renderBase(ctx, stroke, brush, settings, alphaMul); } catch (e2) {} } return; }
     // Raster solid ink with no dryness and no wet mix is just a solid line: Raster paints dabs into a buffer that saturates to one flat colour, so the continuous
     // outline gives the identical result (same size, taper and Pencil-pressure width) without the bead edges and broken tips that spaced dabs leave.
-    if (settings && settings.engine === 'raster' && !(settings.dryness > 0) && !(settings.wetMix > 0) && brush.id !== 'eraser' && brush.id !== 'watercolour' && outlineInk(brush, Object.assign({}, settings, { pressureOpacity: 0 }))) { renderBase(ctx, stroke, brush, Object.assign({}, settings, { pressureOpacity: 0 }), alphaMul); return; }
+    if (settings && settings.engine === 'raster' && !(settings.dryness > 0) && !(brush.baseGrain > 0) && !(settings.wetMix > 0) && brush.id !== 'eraser' && brush.id !== 'watercolour' && outlineInk(brush, Object.assign({}, settings, { pressureOpacity: 0 }))) { renderBase(ctx, stroke, brush, Object.assign({}, settings, { pressureOpacity: 0 }), alphaMul); return; }
     if (settings && settings.engine === 'raster' && !brush.stamp && !brush.nib && !brush.path && !brush.fx && brush.id !== 'eraser') { try { renderRaster(ctx, stroke, brush, settings, alphaMul); } catch (e) { try { renderBase(ctx, stroke, brush, settings, alphaMul); } catch (e2) {} } return; }
     if (brush.fx && fxActive(brush)) { renderWithFx(ctx, stroke, brush, settings, alphaMul); return; }
     renderBase(ctx, stroke, brush, settings, alphaMul);
