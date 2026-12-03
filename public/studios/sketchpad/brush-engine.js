@@ -655,9 +655,8 @@
     _lowCv.width = 1; _lowCv.height = 1;
     return data ? { data, lw, lh, k } : null;
   }
-  function renderRaster(ctx, stroke, brush, settings, alphaMul) {
-    const m = ctx.getTransform ? ctx.getTransform() : { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 };
-    const sc = Math.max(0.05, Math.hypot(m.a, m.b));
+  // Turns a stroke into the list of dabs (same for live and saved strokes, so the live look matches the final one).
+  function rasterDabs(stroke, brush, settings) {
     let spacingPx = Math.max(1, (settings.spacing / 100) * Math.max(4, settings.size));
     const narrow = Math.max(0.35, 1 - settings.pressureWidth / 100);
     spacingPx = Math.max(0.2, Math.min(spacingPx, settings.size * narrow * 0.6));
@@ -694,6 +693,127 @@
       if (x - radius < minX) minX = x - radius; if (x + radius > maxX) maxX = x + radius;
       if (y - radius < minY) minY = y - radius; if (y + radius > maxY) maxY = y + radius;
     });
+    return { dabs, pSum, minX, minY, maxX, maxY };
+  }
+  // ---- Incremental live Raster (Dry Ink, Soft Marker / Rough Ink on Raster) -------------------------------
+  // While drawing, the old way rebuilt and redrew the WHOLE stroke on every pen move (slower the longer the stroke).
+  // Now a live state keeps two buffers between moves: S (all dabs stamped so far) and R (S with the dry grain knocked out).
+  // Only the NEW dabs are stamped, only their small rectangle is refreshed and copied to the preview, so a long stroke
+  // costs the same per move as a short one. Dabs come from the same rasterDabs() as a saved stroke, so the look matches.
+  const _rcLive = { key: null, S: null, R: null };
+  function rasterIncOK(brush, settings) {
+    if (!settings || settings.engine !== 'raster') return false;
+    if (brush.stamp || brush.nib || brush.path || brush.fx || brush.id === 'eraser' || brush.id === 'watercolour') return false;
+    if (brush.taper === 'both' || brush.taperS != null || brush.taperE != null) return false;
+    if (Math.max(0, settings.wetMix || 0) >= 4) return false;
+    if (!(settings.dryness > 0) && outlineInk(brush, Object.assign({}, settings, { pressureOpacity: 0 }))) return false; // plain solid ink is drawn as a joined outline instead
+    return true;
+  }
+  function renderRasterInc(ctx, stroke, brush, settings, alphaMul) {
+    const m0 = ctx.getTransform(), LP = global.BrushEngine.livePrim;
+    const m = LP ? new DOMMatrix([LP.a, LP.b, LP.c, LP.d, LP.e, LP.f]) : m0; // with tiling, the stroke lives in the first repeat's coordinates
+    const sc = Math.max(0.05, Math.hypot(m.a, m.b));
+    const cw = ctx.canvas.width, ch = ctx.canvas.height;
+    let bx = 0, by = 0, bx1 = 0, by1 = 0;
+    try {
+      const inv = m.inverse(), xs = [], ys = [];
+      [[0, 0], [cw, 0], [0, ch], [cw, ch]].forEach((c) => { const q = inv.transformPoint(new DOMPoint(c[0], c[1])); xs.push(q.x); ys.push(q.y); });
+      bx = Math.floor(Math.min.apply(null, xs)) - 40; by = Math.floor(Math.min.apply(null, ys)) - 40; // a margin: a brush at the screen edge still shows in the other repeats
+      bx1 = Math.ceil(Math.max.apply(null, xs)) + 40; by1 = Math.ceil(Math.max.apply(null, ys)) + 40;
+    } catch (e) { return false; }
+    const bw = bx1 - bx, bh = by1 - by;
+    if (bw < 1 || bh < 1) return true;
+    const se = Math.min(sc, Math.sqrt(4000000 / (bw * bh)));
+    const pw = Math.max(1, Math.ceil(bw * se)), ph = Math.max(1, Math.ceil(bh * se));
+    const sig = [m.a, m.b, m.c, m.d, m.e, m.f, cw, ch, settings.size, settings.spacing, settings.dryness, stroke.color, brush.id].join('|');
+    let L = _rcLive, fresh = false;
+    if (L.key !== stroke.liveKey || L.sig !== sig || !L.S) {
+      fresh = true;
+      L.key = stroke.liveKey; L.sig = sig; L.done = 0;
+      if (!L.S) { L.S = document.createElement('canvas'); L.R = document.createElement('canvas'); }
+      L.S.width = pw; L.S.height = ph; L.R.width = pw; L.R.height = ph; // resizing also clears
+      L.bx = bx; L.by = by; L.se = se; L.pw = pw; L.ph = ph;
+    }
+    const phase = global.BrushEngine.livePhase, mv = global.BrushEngine.liveMove;
+    if (phase === 1 || (mv != null && L.moveId === mv && !fresh)) { return rasterIncPaint(ctx, L, settings, alphaMul, phase); } // another repeat of the same move: state is already updated
+    L.moveId = mv; L.dirty = null;
+    const RD = rasterDabs(stroke, brush, settings);
+    const dabs = RD.dabs;
+    const upto = dabs.length - 1; // the newest dab sits on the pen tip and may still move, so it is stamped on the next move
+    if (!fresh && upto <= L.done) return rasterIncPaint(ctx, L, settings, alphaMul, phase);
+    const S = L.S.getContext('2d'), R = L.R.getContext('2d');
+    const base = parseRgb(stroke.color || '#000000'), col = 'rgb(' + (base[0] | 0) + ',' + (base[1] | 0) + ',' + (base[2] | 0) + ')';
+    S.setTransform(L.se, 0, 0, L.se, -L.bx * L.se, -L.by * L.se);
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (let k = L.done; k < upto; k++) {
+      const d = dabs[k];
+      stampDab(S, d.x, d.y, d.r, d.op, col, brush.hardness);
+      if (d.x - d.r < x0) x0 = d.x - d.r; if (d.x + d.r > x1) x1 = d.x + d.r;
+      if (d.y - d.r < y0) y0 = d.y - d.r; if (d.y + d.r > y1) y1 = d.y + d.r;
+    }
+    if (fresh) { x0 = L.bx; y0 = L.by; x1 = L.bx + L.pw / L.se; y1 = L.by + L.ph / L.se; }
+    L.done = Math.max(L.done, upto);
+    if (!(x1 > x0)) return rasterIncPaint(ctx, L, settings, alphaMul, phase);
+    // dirty rectangle in buffer pixels (whole pixels, a little padding) and its logical twin
+    const px0 = Math.max(0, Math.floor((x0 - L.bx) * L.se) - 2), py0 = Math.max(0, Math.floor((y0 - L.by) * L.se) - 2);
+    const px1 = Math.min(L.pw, Math.ceil((x1 - L.bx) * L.se) + 2), py1 = Math.min(L.ph, Math.ceil((y1 - L.by) * L.se) + 2);
+    const dw = px1 - px0, dh = py1 - py0;
+    if (dw < 1 || dh < 1) return rasterIncPaint(ctx, L, settings, alphaMul, phase);
+    R.setTransform(1, 0, 0, 1, 0, 0);
+    R.globalCompositeOperation = 'source-over';
+    R.clearRect(px0, py0, dw, dh);
+    R.drawImage(L.S, px0, py0, dw, dh, px0, py0, dw, dh);
+    const dry = Math.max(0, Math.min(100, settings.dryness || 0)) / 100;
+    if (dry > 0) {
+      const mean = RD.pSum / Math.max(1, dabs.length);
+      R.save();
+      R.setTransform(L.se, 0, 0, L.se, -L.bx * L.se, -L.by * L.se);
+      R.globalCompositeOperation = 'destination-out';
+      R.globalAlpha = Math.min(1, dry * (1 - 0.45 * Math.min(1, mean)));
+      R.fillStyle = R.createPattern(grainTile(), 'repeat');
+      R.fillRect(L.bx + px0 / L.se, L.by + py0 / L.se, dw / L.se, dh / L.se);
+      R.restore();
+    }
+    L.dirty = { px0, py0, dw, dh, lx: L.bx + px0 / L.se, ly: L.by + py0 / L.se, lw: dw / L.se, lh: dh / L.se };
+    return rasterIncPaint(ctx, L, settings, alphaMul, phase);
+  }
+  // Copy ONLY the changed rectangle to the preview. Phase 0 clears it (in every repeat, so a see-through stroke never doubles up and
+  // one repeat never wipes another's overflow), phase 1 paints it; without a phase both happen at once.
+  function rasterIncPaint(ctx, L, settings, alphaMul, phase) {
+    const D = L.dirty;
+    if (!D) return true;
+    const G = global.BrushEngine, offs = G.liveOffs, idx = G.liveIdx || 0;
+    const a = Math.max(0, Math.min(1, (settings.opacity / 100) * alphaMul));
+    if (phase !== 1) { // clear this repeat's copy of the changed rectangle (all repeats clear BEFORE any repeat paints)
+      ctx.save(); ctx.beginPath(); ctx.rect(D.lx, D.ly, D.lw, D.lh); ctx.clip(); ctx.clearRect(D.lx, D.ly, D.lw, D.lh); ctx.restore();
+    }
+    if (phase !== 0) {
+      // Every repeat may have cleared a spot that THIS repeat's picture also covers (a stroke running over a tile edge), so each repeat
+      // re-paints, from the shared picture, every rectangle that was cleared anywhere on screen.
+      const list = offs && offs.length > 1 ? offs : [[0, 0]], me = list[idx] || [0, 0];
+      ctx.save(); ctx.globalAlpha = a;
+      for (let j = 0; j < list.length; j++) {
+        const lx = D.lx + list[j][0] - me[0], ly = D.ly + list[j][1] - me[1];
+        const sx0 = Math.max(0, Math.floor((lx - L.bx) * L.se)), sy0 = Math.max(0, Math.floor((ly - L.by) * L.se));
+        const sx1 = Math.min(L.pw, Math.ceil((lx + D.lw - L.bx) * L.se)), sy1 = Math.min(L.ph, Math.ceil((ly + D.lh - L.by) * L.se));
+        if (sx1 <= sx0 || sy1 <= sy0) continue;
+        const dx = L.bx + sx0 / L.se, dy = L.by + sy0 / L.se;
+        ctx.save(); ctx.beginPath(); ctx.rect(lx, ly, D.lw, D.lh); ctx.clip();
+        ctx.drawImage(L.R, sx0, sy0, sx1 - sx0, sy1 - sy0, dx, dy, (sx1 - sx0) / L.se, (sy1 - sy0) / L.se);
+        ctx.restore();
+      }
+      ctx.restore();
+    }
+    return true;
+  }
+  function renderRaster(ctx, stroke, brush, settings, alphaMul) {
+    if (stroke.liveKey && global.BrushEngine && global.BrushEngine.liveInc && global.BrushEngine.underlay && global.BrushEngine.underlay.canvas && rasterIncOK(brush, settings)) {
+      try { if (renderRasterInc(ctx, stroke, brush, settings, alphaMul)) return; } catch (e) { }
+    }
+    const m = ctx.getTransform ? ctx.getTransform() : { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 };
+    const sc = Math.max(0.05, Math.hypot(m.a, m.b));
+    const RD = rasterDabs(stroke, brush, settings);
+    const dabs = RD.dabs, pSum = RD.pSum; let minX = RD.minX, minY = RD.minY, maxX = RD.maxX, maxY = RD.maxY;
     if (!dabs.length) return;
     let bx = Math.floor(minX) - 2, by = Math.floor(minY) - 2, bx1 = Math.ceil(maxX) + 2, by1 = Math.ceil(maxY) + 2;
     try { // only the part that is actually on this canvas matters
@@ -829,7 +949,7 @@
     });
     return st;
   }
-  function liveEnd() { _wcLive.key = null; const st = _wcSets.live; if (st) ['M', 'I', 'I2', 'B', 'O', 'T'].forEach((k) => { st[k].width = 1; st[k].height = 1; }); }
+  function liveEnd() { _rcLive.key = null; if (_rcLive.S) { _rcLive.S.width = 1; _rcLive.S.height = 1; _rcLive.R.width = 1; _rcLive.R.height = 1; } _wcLive.key = null; const st = _wcSets.live; if (st) ['M', 'I', 'I2', 'B', 'O', 'T'].forEach((k) => { st[k].width = 1; st[k].height = 1; }); }
   function renderWatercolour(ctx, stroke, brush, settings, alphaMul) {
     const m = ctx.getTransform ? ctx.getTransform() : { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 };
     const sc = Math.max(0.05, Math.hypot(m.a, m.b));
@@ -1908,6 +2028,6 @@
     getSettings, setSettings, resetSettings, resetAllSettings, restoreSettingsBackup, exportSettings, mergeSettings, settingsFromStrokes,
     touchRecent, getRecents,
     isFavorite, toggleFavorite, getFavorites,
-    underlay: null, outlineInk, skipSmudge: BrushEngine_skipSmudge, wrap: BrushEngine_wrap, liveEnd, makeSmudger, makeCloner, liquifyStep, liquifyBegin, liquifyCompact, liquifyGL: _lq, pressureFactor, stampDab, colorWithAlpha, resample, renderStroke, smoothPoints, seededRandom,
+    underlay: null, liveInc: false, livePrim: null, liveOffs: null, liveIdx: 0, livePhase: null, liveMove: null, rasterIncOK, outlineInk, skipSmudge: BrushEngine_skipSmudge, wrap: BrushEngine_wrap, liveEnd, makeSmudger, makeCloner, liquifyStep, liquifyBegin, liquifyCompact, liquifyGL: _lq, pressureFactor, stampDab, colorWithAlpha, resample, renderStroke, smoothPoints, seededRandom,
   };
 })(window);

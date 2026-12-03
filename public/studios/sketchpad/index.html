@@ -1623,7 +1623,7 @@ html.in-suite .suite-only{display:block!important}
   <div id="dockR" class="dock"></div>
 </div>
 <script src="native-bridge.js"></script>
-<script src="brush-engine.js?v=544"></script>
+<script src="brush-engine.js?v=547"></script>
 <script src="fonts.js"></script>
 <!-- Vendored unmodified: PolyBool v1.2.2 (MIT, Sean Connelly / voidqk, https://github.com/velipso/polybooljs)
      — the polygon union/intersect/difference engine behind Shape Tools (Merge/Subtract/Intersect).
@@ -1639,7 +1639,7 @@ const canvas=document.getElementById('canvas'),mainCtx=canvas.getContext('2d'),w
 try{if(/[?&]suite\b/.test(location.search)||window.self!==window.top)document.documentElement.classList.add('in-suite');}catch(e){}
 if(window.navigator.standalone)document.documentElement.classList.add('is-standalone');
 const W=1800,H=1800,TILE=780,C=(W-TILE)/2;let TW=TILE,TH=TILE,CX=C,CY=C; // TILE = the tile's LONG side (always 780); TW x TH is the real repeat tile (rectangular cards), centred on the canvas
-const APP_V='v546'; // keep in step with CACHE in sw.js
+const APP_V='v547'; // keep in step with CACHE in sw.js
 let viewLocked=(function(){try{return localStorage.getItem('sp-viewLock')==='1';}catch(e){return false;}})(); // Lock view: finger pan / pinch no longer move the canvas
 let rotLocked=(function(){try{return localStorage.getItem('sp-rotLock')!=='0';}catch(e){return true;}})();
 let zoom=1,panX=0,panY=0,rot=0,showTiling=true,showGuides=sessionStorage.getItem('sp-showGuides')==='1',layout='grid',mode='draw';
@@ -1859,11 +1859,12 @@ function liveOvBegin(){
 let liveTilePreview=true;try{liveTilePreview=localStorage.getItem('sp-liveTiles2')!=='0';}catch(e){} // on by default: the repeats are drawn as you draw (switch off in Settings if an old iPad struggles)
 function liveDraw(draw,clear,bb){
   const al=getActiveLayer();BrushEngine.underlay=al?{canvas:al.canvas,sx:1,sy:1}:null;
-  try{return liveDraw0(draw,clear,bb);}finally{BrushEngine.underlay=null;}
+  try{return liveDraw0(draw,clear,bb);}finally{BrushEngine.underlay=null;BrushEngine.livePrim=null;}
 }
 const liveTmp=document.createElement('canvas');liveTmp.width=1;liveTmp.height=1; // sheet for live tile repeats (see liveDraw0)
 function liveDraw0(draw,clear,bb){
   if(!liveOvOn){if(clear)lctx.clearRect(0,0,W,H);draw(lctx);return;}
+  const inc=!!BrushEngine.liveInc; // incremental Raster: stroke state is shared by all repeats, only the newly changed rectangle is copied to each
   const o=liveOv.getContext('2d'),pw=liveOvVm.pw,ph=liveOvVm.ph;let M=liveOvVm.M;const cvn=ctN();
   if(cvn>1){const q=1/cvn,V=liveOvVm.M,tx=CX*(1-q),ty=CY*(1-q);M=[V[0]*q,V[1]*q,V[2]*q,V[3]*q,V[0]*tx+V[2]*ty+V[4],V[1]*tx+V[3]*ty+V[5]];} // Canvas Tiling: the live stroke is drawn in the small-copy scale
   if(clear){o.setTransform(1,0,0,1,0,0);o.clearRect(0,0,pw,ph);}
@@ -1874,7 +1875,7 @@ function liveDraw0(draw,clear,bb){
   // like watercolour, only came out right on the first copy.) Copies are placed on whole screen pixels.
   // Zoomed in, only ONE repeat is on screen: the shared sheet (up to 32 MB) and its copy would add nothing, so the stroke is drawn straight onto the preview. Same pixels, far less memory and work.
   const nVis=(offs.length>1&&bb)?offs.filter(([ox,oy])=>{let x0=1e12,y0=1e12,x1=-1e12,y1=-1e12;[[bb.x0,bb.y0],[bb.x1,bb.y0],[bb.x0,bb.y1],[bb.x1,bb.y1]].forEach(([x,y])=>{const X=M[0]*(x+ox)+M[2]*(y+oy)+M[4],Y=M[1]*(x+ox)+M[3]*(y+oy)+M[5];if(X<x0)x0=X;if(X>x1)x1=X;if(Y<y0)y0=Y;if(Y>y1)y1=Y;});return !(x1<0||y1<0||x0>pw||y0>ph);}).length:0;
-  if(offs.length>1&&bb&&nVis>1){
+  if(!inc&&offs.length>1&&bb&&nVis>1){
     let X0=1e12,Y0=1e12,X1=-1e12,Y1=-1e12;
     [[bb.x0,bb.y0],[bb.x1,bb.y0],[bb.x0,bb.y1],[bb.x1,bb.y1]].forEach(([x,y])=>{const X=M[0]*x+M[2]*y+M[4],Y=M[1]*x+M[3]*y+M[5];if(X<X0)X0=X;if(X>X1)X1=X;if(Y<Y0)Y0=Y;if(Y>Y1)Y1=Y;});
     X0=Math.floor(X0)-2;Y0=Math.floor(Y0)-2;const sw=Math.ceil(X1)+2-X0,sh=Math.ceil(Y1)+2-Y0;
@@ -1895,9 +1896,12 @@ function liveDraw0(draw,clear,bb){
     }
   }
   try{
-    ctx=o;
-    offs.forEach(([ox,oy])=>{
-      if(bb){
+    ctx=o;if(inc)BrushEngine.livePrim={a:M[0],b:M[1],c:M[2],d:M[3],e:M[4],f:M[5]};
+    const passes=inc?[0,1]:[null];BrushEngine.liveMove=(BrushEngine.liveMove||0)+1;
+    passes.forEach(ph=>{BrushEngine.livePhase=ph;
+    if(inc)BrushEngine.liveOffs=offs;
+    offs.forEach(([ox,oy],oi)=>{BrushEngine.liveIdx=oi;
+      if(bb&&!inc){
         let x0=1e12,y0=1e12,x1=-1e12,y1=-1e12;
         [[bb.x0,bb.y0],[bb.x1,bb.y0],[bb.x0,bb.y1],[bb.x1,bb.y1]].forEach(([x,y])=>{const X=M[0]*(x+ox)+M[2]*(y+oy)+M[4],Y=M[1]*(x+ox)+M[3]*(y+oy)+M[5];if(X<x0)x0=X;if(X>x1)x1=X;if(Y<y0)y0=Y;if(Y>y1)y1=Y;});
         if(x1<0||y1<0||x0>pw||y0>ph)return;
@@ -1905,7 +1909,8 @@ function liveDraw0(draw,clear,bb){
       o.setTransform(M[0],M[1],M[2],M[3],M[4]+M[0]*ox+M[2]*oy,M[5]+M[1]*ox+M[3]*oy);
       draw(o);
     });
-  }finally{ctx=saved;o.setTransform(1,0,0,1,0,0);}
+    });
+  }finally{ctx=saved;o.setTransform(1,0,0,1,0,0);BrushEngine.livePhase=null;BrushEngine.liveOffs=null;}
 }
 function liveBBox(ptsList,size){
   let x0=1e12,y0=1e12,x1=-1e12,y1=-1e12;
@@ -4558,6 +4563,15 @@ function renderLivePreviewIncremental(){
   // Clipped, not a cheaper approximation) — clip() is a native, near-free canvas op, so there's no
   // real cost to paying for full-quality clipping on every incremental slice while drawing.
   const clipStrokeId=(paintMode==='inside')?paintInsideTargetId:null;
+  // Raster brushes (Dry Ink…) keep a live buffer and only add the NEW dabs each move (no whole-stroke redraw), when one repeat is on screen.
+  const incSets=symmetryTransforms();
+  if(!clipStrokeId&&incSets.length===1&&ctN()<=1&&BrushEngine.rasterIncOK&&BrushEngine.rasterIncOK(brush,settings)){
+    const pts=currentPoints.map(pt=>{const t=incSets[0](pt);return{x:t.x,y:t.y,pressure:pt.pressure};});
+    BrushEngine.liveInc=true;
+    try{liveDraw(c=>renderStrokeClipped(c,{id:currentStrokeId,liveKey:currentStrokeId+':0',brushId:activeBrushId,color:currentColor,points:pts,clipStrokeId},brush,settings),false,liveBBox([pts],settings.size));}
+    finally{BrushEngine.liveInc=false;}
+    lastRenderedIndex=currentPoints.length;return;
+  }
   if(brush.stamp||settings.engine==='raster'||(brush.fx&&(brush.fx.grain||brush.fx.dual||(brush.fx.blend&&brush.fx.blend!=='source-over')))||(currentPoints.length<2500&&BrushEngine.outlineInk&&BrushEngine.outlineInk(brush,settings))){ // joined-outline inks (Tapered Ink) must be drawn as one piece too, or each new slice overlaps the last and shows as dark beads; stamps (and grain/dual/blend brushes) depend on the whole line along the whole line, so redraw it all each time
     // These brushes redraw the WHOLE stroke each time, so on a long stroke every pencil move got slower (laggy Gouache).
     // Adaptive throttle: wait about as long as the last redraw took before doing another, and always finish with one last redraw.
