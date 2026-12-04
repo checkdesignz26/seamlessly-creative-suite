@@ -1640,7 +1640,7 @@ const canvas=document.getElementById('canvas'),mainCtx=canvas.getContext('2d'),w
 try{if(/[?&]suite\b/.test(location.search)||window.self!==window.top)document.documentElement.classList.add('in-suite');}catch(e){}
 if(window.navigator.standalone)document.documentElement.classList.add('is-standalone');
 const W=1800,H=1800,TILE=780,C=(W-TILE)/2;let TW=TILE,TH=TILE,CX=C,CY=C; // TILE = the tile's LONG side (always 780); TW x TH is the real repeat tile (rectangular cards), centred on the canvas
-const APP_V='v556'; // keep in step with CACHE in sw.js
+const APP_V='v557'; // keep in step with CACHE in sw.js
 let viewLocked=(function(){try{return localStorage.getItem('sp-viewLock')==='1';}catch(e){return false;}})(); // Lock view: finger pan / pinch no longer move the canvas
 let rotLocked=(function(){try{return localStorage.getItem('sp-rotLock')!=='0';}catch(e){return true;}})();
 let zoom=1,panX=0,panY=0,rot=0,showTiling=true,showGuides=sessionStorage.getItem('sp-showGuides')==='1',layout='grid',mode='draw';
@@ -6223,7 +6223,7 @@ function objPolyArea(pts){let a=0;for(let i=0,j=pts.length-1;i<pts.length;j=i++)
 function objPtIn(pt,poly){let c=false;for(let i=0,j=poly.length-1;i<poly.length;j=i++){const a=poly[i],b=poly[j];if((a.y>pt.y)!==(b.y>pt.y)&&pt.x<(b.x-a.x)*(pt.y-a.y)/(b.y-a.y)+a.x)c=!c;}return c;}
 function objContourStroke(src,pts){
   const s=blendClone(objWithFill(src));
-  ['regions','nodes','shape','groupId','radial','radialOf','radialK','radialPaintOf','contour','contourOf','contourK','fillOf','blendId','blendSpec','oblendId','oblendSpec','oblendStep','clipStrokeId'].forEach(k=>delete s[k]);
+  ['regions','nodes','shape','groupId','radial','radialOf','radialK','radialPaintOf','radialPaintFor','contour','contourOf','contourK','fillOf','blendId','blendSpec','oblendId','oblendSpec','oblendStep','clipStrokeId'].forEach(k=>delete s[k]);
   s.id=crypto.randomUUID();s.points=pts.map(p=>({x:p.x,y:p.y,pressure:p.pressure==null?1:p.pressure}));s.closed=true;return s;
 }
 function objContoursOf(ep){
@@ -10026,7 +10026,7 @@ function radialSetup(src,n,ang,even){
   const want=[];for(let i=1;i<n;i++){const a=((ang*i)%360+360)%360;if(a<0.01||Math.abs(a-360)<0.01)continue;want.push(i);}
   const have=new Map(strokes.filter(c=>c.radialOf===src.id).map(c=>[c.radialK,c])),touch=new Set(),gone=new Set();
   have.forEach((c,k)=>{if(!want.includes(k)){gone.add(c.id);touch.add(c.layerId);}});
-  if(gone.size){strokes.forEach(c=>{if(c.radialPaintOf&&gone.has(c.clipStrokeId))touch.add(c.layerId);});strokes=strokes.filter(c=>!gone.has(c.id)&&!(c.radialPaintOf&&gone.has(c.clipStrokeId)));}
+  if(gone.size){strokes.forEach(c=>{if(c.radialPaintOf&&gone.has(c.radialPaintFor||c.clipStrokeId))touch.add(c.layerId);});strokes=strokes.filter(c=>!gone.has(c.id)&&!(c.radialPaintOf&&gone.has(c.radialPaintFor||c.clipStrokeId)));}
   want.forEach(k=>{if(!have.has(k))strokes.push({id:crypto.randomUUID(),layerId:src.layerId,radialOf:src.id,radialK:k,points:[{x:0,y:0}]});});
   radialRebuild(src).forEach(id=>touch.add(id));
   touch.add(src.layerId);
@@ -10082,7 +10082,8 @@ function radialSig(st){
   let h=5381;for(let i=0;i<t.length;i++)h=((h<<5)+h+t.charCodeAt(i))|0;return h+':'+t.length;
 }
 // Strokes painted INSIDE a petal (Paint inside) are separate strokes clipped to it. Every copy gets its own turned copies of them, linked by radialPaintOf.
-function radialPaintSrc(src){return strokes.filter(p=>p.clipStrokeId===src.id&&!p.radialPaintOf);}
+// Also whatever else sits in the petal's group (a painted fill on its own layer, say) turns and repeats with it.
+function radialPaintSrc(src){return strokes.filter(p=>!p.radialPaintOf&&(p.clipStrokeId===src.id||(src.groupId&&p.groupId===src.groupId&&p.id!==src.id&&!p.clipStrokeId&&!p.radial&&!p.radialOf&&!p.fillOf&&!p.text&&p.points&&p.points.length>0)));}
 function radialPaintSig(src){
   const ps=radialPaintSrc(src);if(!ps.length)return '';
   let h=5381,n=0;
@@ -10113,7 +10114,7 @@ function radialRebuild(src){
       if(s.radialOf===src.id)paints.forEach(p=>{
         const c=JSON.parse(JSON.stringify(p));delete c._sig;
         rotateStrokeAbout(c,R.step*s.radialK,R.cx,R.cy);
-        c.id=p.id+'~r'+s.radialK;c.clipStrokeId=s.id;c.radialPaintOf=src.id;c.layerId=p.layerId;
+        c.id=p.id+'~r'+s.radialK;if(p.clipStrokeId)c.clipStrokeId=s.id;c.radialPaintFor=s.id;c.radialPaintOf=src.id;c.layerId=p.layerId;
         out.push(c);layers2.add(c.layerId);
       });
     });
@@ -10124,7 +10125,7 @@ function radialRebuild(src){
 function radialSync(){
   if(window.__radialBusy)return;
   if(strokes.some(x=>x.radialPaintOf)){ // paint copied into a petal that no longer exists goes with it
-    const ids=new Set(strokes.map(x=>x.id)),dang=strokes.filter(x=>x.radialPaintOf&&!ids.has(x.clipStrokeId));
+    const ids=new Set(strokes.map(x=>x.id)),dang=strokes.filter(x=>x.radialPaintOf&&!ids.has(x.radialPaintFor||x.clipStrokeId));
     if(dang.length){const ls=new Set(dang.map(x=>x.layerId));strokes=strokes.filter(x=>!dang.includes(x));ls.forEach(id=>{try{rebuildLayer(id);}catch(e){}});}
   }
   const srcs=strokes.filter(x=>x.radial);if(!srcs.length)return;
@@ -13371,7 +13372,7 @@ function openRotatePanel(){
   if(!selectedStrokeId&&multiSel&&multiSel.strokeIds&&multiSel.strokeIds.length){ // a selected group (e.g. a petal and its paint): repeat from its outline, the paint inside comes along
     const {st}=selMembers(),clipped=new Set(st.map(x=>x.clipStrokeId).filter(Boolean));
     const outs=st.filter(x=>!x.fillOf&&!x.clipStrokeId&&!x.radialPaintOf&&!x.text&&!x.fillColor&&x.points&&x.points.length>1);
-    const pick=outs.find(x=>clipped.has(x.id))||outs.find(x=>x.radialOf)||outs[0];
+    const pick=outs.find(x=>clipped.has(x.id))||outs.find(x=>x.radialOf)||outs.find(x=>x.closed)||outs.find(x=>!(x.settings&&x.settings.engine==='raster'))||outs[0];
     if(pick){selectedStrokeId=pick.id;selected=null;multiSel=null;if(pick.groupId)groupInsideId=pick.groupId;try{syncMode();}catch(e){}try{syncStrokeSelectionUI();updateSelectedControls();}catch(e){}try{updateGroupBox();}catch(e){}} // one selection box, not two: the group box gives way to the petal's own
   }
   if(!selectedStrokeId){setStatus('↻ Select a stroke or a group first (tap it in Edit mode), then tap Rotate.');return;}
@@ -19463,6 +19464,8 @@ function flowerFamilyIds(base){
   base.forEach(id=>fam.add(id));
   strokes.forEach(x=>{if(srcIds.has(x.id)||srcIds.has(x.radialOf))fam.add(x.id);});
   strokes.forEach(x=>{if(x.fillOf&&fam.has(x.fillOf))fam.add(x.id);});
+  strokes.forEach(x=>{if(x.radialPaintOf&&srcIds.has(x.radialPaintOf))fam.add(x.id);});
+  strokes.forEach(x=>{if(srcIds.has(x.id)){const g=strokes.find(y=>y.id===x.id).groupId;if(g)strokes.forEach(y=>{if(y.groupId===g&&!y.fillOf&&!y.text)fam.add(y.id);});}});
   strokes.forEach(x=>{if(x.clipStrokeId&&fam.has(x.clipStrokeId))fam.add(x.id);}); // paint inside a petal belongs to the flower
   return [...fam];
 }
@@ -19485,6 +19488,7 @@ function quickDuplicate(){
       if(o.fillOf&&!inSel.has(o.fillOf))return; // a generated fill is rebuilt from its outline
       const c=JSON.parse(JSON.stringify(o));c.id=idMap.get(id);if(c.groupId)c.groupId=mg(c.groupId);
       if(c.fillOf)c.fillOf=idMap.get(c.fillOf);
+      if(c.radialPaintFor&&idMap.has(c.radialPaintFor))c.radialPaintFor=idMap.get(c.radialPaintFor);
       if(c.clipStrokeId&&idMap.has(c.clipStrokeId))c.clipStrokeId=idMap.get(c.clipStrokeId); // paint inside a petal stays clipped to the COPY of that petal
       if(c.radialOf){if(idMap.has(c.radialOf))c.radialOf=idMap.get(c.radialOf);else{delete c.radialOf;delete c.radialK;}}
       if(c.radialPaintOf){if(idMap.has(c.radialPaintOf))c.radialPaintOf=idMap.get(c.radialPaintOf);else delete c.radialPaintOf;}
