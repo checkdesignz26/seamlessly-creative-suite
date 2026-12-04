@@ -972,7 +972,7 @@ html.in-suite .suite-only{display:block!important}
     </section>
     <section class="section" id="layersSection">
       <div class="section-title">📚 Layers</div>
-      <div class="row" style="margin:4px 0 8px;"><button id="layerSelBtn" class="btn mini" style="flex:1" title="Tick several layers to group or merge them">☑ Select layers</button><button id="dupFillBtn" class="btn mini" style="flex:1" title="Delete colour fills that sit exactly on top of an identical fill, and the empty layers they leave behind">🧹 Remove duplicate fills</button></div>
+      <div class="row" style="margin:4px 0 8px;"><button id="layerSelBtn" class="btn mini" style="flex:1" title="Tick several layers to group or merge them">☑ Select layers</button><button id="ownLayerBtn" class="btn mini" style="flex:1" title="Put every grouped piece (a flower with its petals, fills and paint inside) on a layer of its own">📚 Each group on its own layer</button><button id="dupFillBtn" class="btn mini" style="flex:1" title="Delete colour fills that sit exactly on top of an identical fill, and the empty layers they leave behind">🧹 Remove duplicate fills</button></div>
       <div id="layerSelBar" style="display:none;margin:0 0 8px;"><div id="layerSelCount" class="hint" style="margin:0 0 6px"></div><div class="row" style="gap:6px;flex-wrap:wrap"><button id="layerGroupBtn" class="btn mini" style="flex:1" title="Put the ticked layers into one folder">📁 Group</button><button id="layerMergeBtn" class="btn mini" style="flex:1" title="Join the ticked layers (they must sit next to each other) into one layer">⤵ Merge</button><button id="layerUngroupBtn" class="btn mini" style="flex:1" title="Take the ticked layers out of their group">Ungroup</button><button id="layerDelSelBtn" class="btn mini" style="flex:1" title="Delete every ticked layer">🗑 Delete</button></div></div>
       <div id="layersList"></div>
       <div class="row" style="margin-top:4px;">
@@ -1640,7 +1640,7 @@ const canvas=document.getElementById('canvas'),mainCtx=canvas.getContext('2d'),w
 try{if(/[?&]suite\b/.test(location.search)||window.self!==window.top)document.documentElement.classList.add('in-suite');}catch(e){}
 if(window.navigator.standalone)document.documentElement.classList.add('is-standalone');
 const W=1800,H=1800,TILE=780,C=(W-TILE)/2;let TW=TILE,TH=TILE,CX=C,CY=C; // TILE = the tile's LONG side (always 780); TW x TH is the real repeat tile (rectangular cards), centred on the canvas
-const APP_V='v555'; // keep in step with CACHE in sw.js
+const APP_V='v556'; // keep in step with CACHE in sw.js
 let viewLocked=(function(){try{return localStorage.getItem('sp-viewLock')==='1';}catch(e){return false;}})(); // Lock view: finger pan / pinch no longer move the canvas
 let rotLocked=(function(){try{return localStorage.getItem('sp-rotLock')!=='0';}catch(e){return true;}})();
 let zoom=1,panX=0,panY=0,rot=0,showTiling=true,showGuides=sessionStorage.getItem('sp-showGuides')==='1',layout='grid',mode='draw';
@@ -9647,6 +9647,35 @@ window.__sketchpadShadow=(id,kind,op)=>{const o=strokes.find(x=>x.id===id);if(!o
 })();
 
 // ---- duplicate colour fills: tapping Area Fill again on the same spot stacks an identical fill on a new layer ----
+// Every group (a flower with its linked petals, fills and paint inside, or a plain group) goes onto a layer of its own; the first one stays where it was.
+(function(){const b=document.getElementById('ownLayerBtn');if(!b)return;
+  b.onclick=()=>{
+    let made=0;
+    layers.slice().forEach(L=>{
+      const sts=strokes.filter(q=>q.layerId===L.id);if(sts.length<2)return;
+      const par=new Map();const find=x=>{while(par.get(x)!==x){par.set(x,par.get(par.get(x)));x=par.get(x);}return x;};
+      const add=k=>{if(!par.has(k))par.set(k,k);return k;};const uni=(a,c)=>{a=find(add(a));c=find(add(c));if(a!==c)par.set(a,c);};
+      const ids=new Set(sts.map(q=>q.id));
+      sts.forEach(q=>{add('s'+q.id);
+        if(q.groupId)uni('s'+q.id,'g'+q.groupId);
+        const r=q.radial?q.id:q.radialOf;if(r)uni('s'+q.id,'s'+r);
+        if(q.fillOf&&ids.has(q.fillOf))uni('s'+q.id,'s'+q.fillOf);
+        if(q.clipStrokeId&&ids.has(q.clipStrokeId))uni('s'+q.id,'s'+q.clipStrokeId);
+        if(q.shadowOf&&ids.has(q.shadowOf))uni('s'+q.id,'s'+q.shadowOf);});
+      const cl=new Map();sts.forEach(q=>{const k=find('s'+q.id);if(!cl.has(k))cl.set(k,[]);cl.get(k).push(q);});
+      if(cl.size<2)return;
+      let at=layers.indexOf(L),first=true;
+      cl.forEach(arr=>{
+        if(first){first=false;return;}
+        const nl=makeLayer('Piece '+(++made));['visible','opacity','blend','blur','locked'].forEach(k=>{if(L[k]!==undefined)nl[k]=L[k];});
+        layers.splice(++at,0,nl);arr.forEach(q=>{q.layerId=nl.id;});
+      });
+    });
+    if(!made){setStatus('📚 Nothing to split: each layer already holds just one group.');return;}
+    try{rebuildAllLayers();renderLayersList();pushHist();redraw();}catch(e){}
+    setStatus('📚 Put '+made+' more group'+(made===1?'':'s')+' on layers of their own (Piece 1, Piece 2...). Undo brings them back together.');
+  };
+})();
 (function(){const b=document.getElementById('dupFillBtn');if(!b)return;
   b.onclick=()=>{
     const seen=new Map(),kill=new Set();
