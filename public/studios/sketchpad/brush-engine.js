@@ -112,7 +112,7 @@
       defaults: { size: 16, opacity: 80, smoothing: 5, pressureWidth: 25, pressureOpacity: 25, spacing: 5 },
       hardness: 0.6, jitter: 0.25, streaky: 0.3, taper: 'none' },
     { id: 'watercolour', name: 'Watercolour', family: 'paint', renderMode: 'vector',
-      defaults: { size: 44, opacity: 70, smoothing: 20, pressureWidth: 30, pressureOpacity: 40, spacing: 8, engine: 'raster', wetMix: 0, dryness: 0, wcEdge: 55, wcGrain: 25, wcSoft: 60 },
+      defaults: { size: 44, opacity: 70, smoothing: 20, pressureWidth: 30, pressureOpacity: 40, spacing: 8, engine: 'raster', wetMix: 0, dryness: 0, wcEdge: 55, wcGrain: 25, wcSoft: 60, wcDef: 60 },
       hardness: 0.3, jitter: 0.08, streaky: 0, taper: 'none' },
     { id: 'dryInk', name: 'Dry Ink', family: 'inking', renderMode: 'vector',
       defaults: { size: 10, opacity: 100, smoothing: 18, pressureWidth: 55, pressureOpacity: 30, spacing: 6, engine: 'raster', wetMix: 0, dryness: 55 },
@@ -998,7 +998,8 @@
     const live = !!(stroke.liveKey && U && U.canvas && brush.taper === 'none');
     const num = (v, d) => (typeof v === 'number' ? v : d);
     const size = Math.max(1, settings.size), edge = Math.max(0, Math.min(100, num(settings.wcEdge, 55))) / 100,
-      gran = Math.max(0, Math.min(100, num(settings.wcGrain, 18))) / 100, soft = Math.max(0, Math.min(100, num(settings.wcSoft, 60))) / 100;
+      gran = Math.max(0, Math.min(100, num(settings.wcGrain, 18))) / 100, def = Math.max(0, Math.min(100, num(settings.wcDef, 0))) / 100;  // 'Edge definition': strokes saved before it existed have none, and look exactly as they did
+    const soft = Math.max(0, Math.min(100, num(settings.wcSoft, 60))) / 100;
     const spacing = Math.max(1.2, Math.min(7, size * Math.max(0.03, Math.min(0.2, (settings.spacing || 8) / 100)) ));
     const pts = resample(stroke.points, spacing);
     if (!pts.length) return;
@@ -1029,7 +1030,7 @@
     const se = Math.min(sc, 2048 / Math.max(bw, bh), Math.sqrt(cap / (bw * bh)));
     const pw = Math.max(1, Math.ceil(bw * se)), ph = Math.max(1, Math.ceil(bh * se));
     const color = stroke.color || '#000000';
-    const sig = [size, color, edge, soft, settings.pressureWidth, settings.pressureOpacity, bx, by, bw, bh, se.toFixed(3), spacing.toFixed(2)].join('|');
+    const sig = [size, color, edge, def, soft, settings.pressureWidth, settings.pressureOpacity, bx, by, bw, bh, se.toFixed(3), spacing.toFixed(2)].join('|');
     // A saved stroke that is drawn again unchanged (the eraser rebuilds every stroke it touches, on every frame) is served from a small cache
     // of finished results instead of being rebuilt from scratch: that rebuild is what made erasing near watercolour slow and memory hungry.
     let ckey = null;
@@ -1083,7 +1084,8 @@
       const op = Math.max(0.05, pressureFactor(pt.pressure, settings.pressureOpacity)) * vv;
       if (r <= 0.3) { pp = null; continue; }
       rs = rs == null ? rraw : rs + (rraw - rs) * 0.35;
-      const x = pt.x, y = pt.y, ro = rs, ri = Math.max(0, rs - Math.max(1.4, rs * 0.22)), ri2 = Math.max(0, rs - Math.max(0.7, rs * 0.07));
+      const wob = def > 0 ? 1 + def * 0.03 * (Math.sin(i * 0.23) + 0.6 * Math.sin(i * 0.61 + 1.7)) : 1; // a slightly irregular, hand-painted outline (same for the live and the saved stroke)
+      const x = pt.x, y = pt.y, ro = rs * wob, ri = Math.max(0, ro - Math.max(1.4 + def, ro * (0.22 + 0.2 * def))), ri2 = Math.max(0, ro - Math.max(0.7 + 0.4 * def, ro * (0.07 + 0.05 * def)));
       ctxs.M.setTransform(se, 0, 0, se, -bx * se, -by * se); ctxs.I.setTransform(se, 0, 0, se, -bx * se, -by * se); ctxs.I2.setTransform(se, 0, 0, se, -bx * se, -by * se); ctxs.B.setTransform(se, 0, 0, se, -bx * se, -by * se);
       chain(ctxs.M, x, y, ro); chain(ctxs.I, x, y, ri); chain(ctxs.I2, x, y, ri2);
       const g = ctxs.B.createRadialGradient(x, y, r * hard * 0.9, x, y, r);
@@ -1099,7 +1101,7 @@
     if (isFinite(dx0)) {
       // The pooled rim is softened (see below), which spreads it a little past the new dabs, so the refreshed rectangle is padded by that much.
       const nom = Math.max(0.6, size / 2);
-      const rho1 = Math.max(0.7, 0.45 * Math.max(1.4, nom * 0.22) * se), rho2 = Math.max(0.5, 0.45 * Math.max(0.7, nom * 0.07) * se);
+      const rho1 = Math.max(0.7, 0.45 * Math.max(1.4 + def, nom * (0.22 + 0.2 * def)) * se), rho2 = Math.max(0.5, 0.45 * Math.max(0.7 + 0.4 * def, nom * (0.07 + 0.05 * def)) * se);
       const mg = Math.ceil(Math.max(rho1, rho2)) + 1;
       let rx0 = Math.max(0, Math.floor((dx0 - bx) * se) - 2 - mg), ry0 = Math.max(0, Math.floor((dy0 - by) * se) - 2 - mg);
       let rx1 = Math.min(pw, Math.ceil((dx1 - bx) * se) + 2 + mg), ry1 = Math.min(ph, Math.ceil((dy1 - by) * se) + 2 + mg);
@@ -1126,8 +1128,8 @@
         O.setTransform(1, 0, 0, 1, 0, 0); O.globalCompositeOperation = 'source-over'; O.globalAlpha = 1; O.clearRect(rx0, ry0, rw, rh);
         O.globalAlpha = 0.6; O.drawImage(st.B, rx0, ry0, rw, rh, rx0, ry0, rw, rh);
         if (edge > 0) {
-          ring(st.I); softRing((0.06 + 0.3 * edge) * 1.35, rho1);
-          ring(st.I2); softRing((0.08 + 0.45 * edge) * 1.35, rho2);
+          ring(st.I); softRing((0.06 + 0.3 * edge) * 1.35 * (1 + 1.3 * def), rho1);
+          ring(st.I2); softRing((0.08 + 0.45 * edge) * 1.35 * (1 + 2.6 * def), rho2);
         }
         O.globalAlpha = 1;
         // keep everything inside the overall stroke shape, so the outer edge stays one clean line
