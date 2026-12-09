@@ -1640,7 +1640,7 @@ const canvas=document.getElementById('canvas'),mainCtx=canvas.getContext('2d'),w
 try{if(/[?&]suite\b/.test(location.search)||window.self!==window.top)document.documentElement.classList.add('in-suite');}catch(e){}
 if(window.navigator.standalone)document.documentElement.classList.add('is-standalone');
 const W=1800,H=1800,TILE=780,C=(W-TILE)/2;let TW=TILE,TH=TILE,CX=C,CY=C; // TILE = the tile's LONG side (always 780); TW x TH is the real repeat tile (rectangular cards), centred on the canvas
-const APP_V='v559'; // keep in step with CACHE in sw.js
+const APP_V='v560'; // keep in step with CACHE in sw.js
 let viewLocked=(function(){try{return localStorage.getItem('sp-viewLock')==='1';}catch(e){return false;}})(); // Lock view: finger pan / pinch no longer move the canvas
 let rotLocked=(function(){try{return localStorage.getItem('sp-rotLock')!=='0';}catch(e){return true;}})();
 let zoom=1,panX=0,panY=0,rot=0,showTiling=true,showGuides=sessionStorage.getItem('sp-showGuides')==='1',layout='grid',mode='draw';
@@ -6946,6 +6946,14 @@ function moveMotifsToLayer(list,target){
 // Groups are folders: they fold away, hide, lock and move as one (a layer belongs to a group through its `lg` id; layers of one group always sit together).
 // Merge joins neighbouring layers into the lowest one: every stroke and picture stays editable, nothing is flattened.
 let layerSelMode=false;const layerSel=new Set();
+// Ticked layers are also selected on the canvas, so they can be moved or resized together.
+function layerSelToCanvas(){
+  try{
+    if(layerSel.size){if(selectLayersOnCanvas([...layerSel]))setStatus('☑ '+layerSel.size+' layer'+(layerSel.size===1?'':'s')+' selected on the canvas. Drag a corner to resize, drag inside to move.');}
+    else if(multiSel){multiSel=null;selectedStrokeId=null;selected=null;try{syncStrokeSelectionUI();updateSelectedControls();updateGroupBox();}catch(e){}}
+    redraw();
+  }catch(e){}
+}
 function layerGroupMembers(gid){return layers.filter(l=>l.lg===gid);}
 function layerSelSync(){
   const bar=$('layerSelBar'),btn=$('layerSelBtn');if(!bar||!btn)return;
@@ -6974,7 +6982,7 @@ function layerGroupRow(gid){
   stop(q('.gmerge'),()=>mergeLayerIds(new Set(mem.map(m=>m.id))));
   stop(q('.gungrp'),()=>{ungroupLayers(gid);});
   row.onclick=()=>{
-    if(layerSelMode){const all=mem.every(m=>layerSel.has(m.id));mem.forEach(m=>{if(all)layerSel.delete(m.id);else layerSel.add(m.id);});renderLayersList();return;}
+    if(layerSelMode){const all=mem.every(m=>layerSel.has(m.id));mem.forEach(m=>{if(all)layerSel.delete(m.id);else layerSel.add(m.id);});renderLayersList();layerSelToCanvas();return;}
     const f=!first.lgc;mem.forEach(m=>{m.lgc=f;});
     try{if(selectLayersOnCanvas(mem.map(m=>m.id)))setStatus('📁 Whole group selected on the canvas. Drag a corner to resize, drag inside to move.');}catch(e){}
     renderLayersList();pushHist();redraw();
@@ -7238,7 +7246,7 @@ function renderLayersList(){
           }}
       }catch(e){}
       renderLayersList();compositeDirty=true;redraw();};
-    if(layerSelMode)row.addEventListener('click',e=>{e.stopPropagation();e.preventDefault();if(layerSel.has(layer.id))layerSel.delete(layer.id);else layerSel.add(layer.id);renderLayersList();},true);
+    if(layerSelMode)row.addEventListener('click',e=>{e.stopPropagation();e.preventDefault();if(layerSel.has(layer.id))layerSel.delete(layer.id);else layerSel.add(layer.id);renderLayersList();layerSelToCanvas();},true);
     host.appendChild(row);
   });
   try{layerSelSync();}catch(e){}
