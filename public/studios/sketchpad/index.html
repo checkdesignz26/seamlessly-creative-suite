@@ -378,6 +378,7 @@ html.in-suite .suite-only{display:block!important}
 .group-row .gname{flex:1 1 120px;min-width:0;font-weight:800;font-size:15px}
 .group-row .gbtn{width:38px;height:38px;border-radius:10px;border:1px solid var(--btnBorder);background:rgba(255,255,255,.65);font-size:18px;display:flex;align-items:center;justify-content:center;padding:0}
 .group-row.lsel-on{outline:3px solid var(--pink);outline-offset:-1px}
+.layer-row.canvas-sel{border-color:var(--pink);background:rgba(183,156,240,.35);box-shadow:0 0 0 2px rgba(255,142,214,.45)}
 .layer-row.active{border-color:var(--pink);box-shadow:0 0 0 2px rgba(255,142,214,.3)}
 .layer-row.locked .layer-name::after{content:' 🔒';font-size:11px}
 .layer-row.alock .layer-name::after{content:' α';font-size:12px;color:var(--pink)}
@@ -1640,7 +1641,7 @@ const canvas=document.getElementById('canvas'),mainCtx=canvas.getContext('2d'),w
 try{if(/[?&]suite\b/.test(location.search)||window.self!==window.top)document.documentElement.classList.add('in-suite');}catch(e){}
 if(window.navigator.standalone)document.documentElement.classList.add('is-standalone');
 const W=1800,H=1800,TILE=780,C=(W-TILE)/2;let TW=TILE,TH=TILE,CX=C,CY=C; // TILE = the tile's LONG side (always 780); TW x TH is the real repeat tile (rectangular cards), centred on the canvas
-const APP_V='v560'; // keep in step with CACHE in sw.js
+const APP_V='v561'; // keep in step with CACHE in sw.js
 let viewLocked=(function(){try{return localStorage.getItem('sp-viewLock')==='1';}catch(e){return false;}})(); // Lock view: finger pan / pinch no longer move the canvas
 let rotLocked=(function(){try{return localStorage.getItem('sp-rotLock')!=='0';}catch(e){return true;}})();
 let zoom=1,panX=0,panY=0,rot=0,showTiling=true,showGuides=sessionStorage.getItem('sp-showGuides')==='1',layout='grid',mode='draw';
@@ -5514,10 +5515,20 @@ function setStrokePanelOpen(on){
 }
 // The panel's scroll position must survive every refresh (rebuilding the swatches / layer list briefly
 // shrinks the panel, and iPad Safari then snaps it back to the top — the "panel jumps" report).
+// Every layer that holds something selected on the canvas is marked in the Layers panel (not only the active one).
+function layersSelHighlight(){
+  const host=$('layersList');if(!host)return;
+  const ids=new Set();
+  const sid=multiSel?multiSel.strokeIds:(selectedStrokeId?[selectedStrokeId]:[]);
+  if(sid.length){const S=new Set(sid);strokes.forEach(s=>{if(S.has(s.id))ids.add(s.layerId);});}
+  const pid=multiSel?multiSel.placedIds:(selected?[selected]:[]);
+  if(pid.length){const P=new Set(pid);placed.forEach(p=>{if(P.has(p.id)&&p.layerId)ids.add(p.layerId);});}
+  host.querySelectorAll('.layer-row').forEach(r=>{const t=r.querySelector('canvas.layer-thumb');const on=!!(t&&t.dataset.lid&&ids.has(t.dataset.lid));r.classList.toggle('canvas-sel',on);});
+}
 function syncStrokeSelectionUI(){
   const sec=$('strokeSelectSection'),body=sec&&sec.closest&&sec.closest('.fp-body'),top=body?body.scrollTop:0;
   try{return syncStrokeSelectionUI0();}
-  finally{try{renderWidthOverlay();}catch(e){}if(body&&top>0){if(body.scrollTop!==top)body.scrollTop=top;requestAnimationFrame(()=>{if(body.scrollTop<top&&sec.style.display!=='none')body.scrollTop=top;});}}
+  finally{try{renderWidthOverlay();}catch(e){}try{layersSelHighlight();}catch(e){}if(body&&top>0){if(body.scrollTop!==top)body.scrollTop=top;requestAnimationFrame(()=>{if(body.scrollTop<top&&sec.style.display!=='none')body.scrollTop=top;});}}
 }
 function syncStrokeSelectionUI0(){
   // Selecting something jumps the active layer to the layer it lives on (only when the selection actually changed)
@@ -7250,6 +7261,7 @@ function renderLayersList(){
     host.appendChild(row);
   });
   try{layerSelSync();}catch(e){}
+  try{layersSelHighlight();}catch(e){}
   syncAreaFillLayerSelect();
   try{host.querySelectorAll('canvas.layer-thumb').forEach(cv=>{const l=layers.find(x=>x.id===cv.dataset.lid);if(l&&l._tn)cv.getContext('2d').drawImage(l._tn.cv,0,0);});}catch(e){} // keep the last picture on screen until the new one is ready
   try{layerThumbsSoon(0);}catch(e){}
