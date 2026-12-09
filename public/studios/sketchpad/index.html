@@ -1640,7 +1640,7 @@ const canvas=document.getElementById('canvas'),mainCtx=canvas.getContext('2d'),w
 try{if(/[?&]suite\b/.test(location.search)||window.self!==window.top)document.documentElement.classList.add('in-suite');}catch(e){}
 if(window.navigator.standalone)document.documentElement.classList.add('is-standalone');
 const W=1800,H=1800,TILE=780,C=(W-TILE)/2;let TW=TILE,TH=TILE,CX=C,CY=C; // TILE = the tile's LONG side (always 780); TW x TH is the real repeat tile (rectangular cards), centred on the canvas
-const APP_V='v557'; // keep in step with CACHE in sw.js
+const APP_V='v558'; // keep in step with CACHE in sw.js
 let viewLocked=(function(){try{return localStorage.getItem('sp-viewLock')==='1';}catch(e){return false;}})(); // Lock view: finger pan / pinch no longer move the canvas
 let rotLocked=(function(){try{return localStorage.getItem('sp-rotLock')!=='0';}catch(e){return true;}})();
 let zoom=1,panX=0,panY=0,rot=0,showTiling=true,showGuides=sessionStorage.getItem('sp-showGuides')==='1',layout='grid',mode='draw';
@@ -6975,7 +6975,9 @@ function layerGroupRow(gid){
   stop(q('.gungrp'),()=>{ungroupLayers(gid);});
   row.onclick=()=>{
     if(layerSelMode){const all=mem.every(m=>layerSel.has(m.id));mem.forEach(m=>{if(all)layerSel.delete(m.id);else layerSel.add(m.id);});renderLayersList();return;}
-    const f=!first.lgc;mem.forEach(m=>{m.lgc=f;});renderLayersList();pushHist();
+    const f=!first.lgc;mem.forEach(m=>{m.lgc=f;});
+    try{if(selectLayersOnCanvas(mem.map(m=>m.id)))setStatus('📁 Whole group selected on the canvas. Drag a corner to resize, drag inside to move.');}catch(e){}
+    renderLayersList();pushHist();redraw();
   };
   return row;
 }
@@ -7224,6 +7226,8 @@ function renderLayersList(){
         if(!layerSelMode&&!layer.locked){const q=strokes.filter(x=>x.layerId===layer.id&&!x.text&&x.brushId!=='smudge'&&x.brushId!=='eraser'&&!x.fillOf&&!hiddenStrokeIds.has(x.id));
           const ba=st=>{let x0=1e9,y0=1e9,x1=-1e9,y1=-1e9;(st.points||[]).forEach(v=>{x0=Math.min(x0,v.x);y0=Math.min(y0,v.y);x1=Math.max(x1,v.x);y1=Math.max(y1,v.y);});return (x1-x0)*(y1-y0)||0;};
           q.sort((u,v)=>ba(v)-ba(u)); // biggest piece first; tapping the layer again steps to the next piece
+          const whole=new Set(q.map(x=>x.id)),already=multiSel&&!multiSel.placedIds.length&&multiSel.strokeIds.length===whole.size&&multiSel.strokeIds.every(i=>whole.has(i));
+          if(q.length>1&&!already&&selectLayersOnCanvas([layer.id])){setStatus('Whole layer "'+layer.name+'" selected ('+q.length+' pieces). Tap the layer again to go through its pieces one by one.');renderLayersList();compositeDirty=true;redraw();return;}
           const cur=q.findIndex(x=>x.id===selectedStrokeId),t=q.length?q[(cur+1)%q.length]:null;
           if(t&&pathEditStrokeId&&pathEditStrokeId!==t.id){try{commitEditPath();}catch(e){try{exitEditPath(true);}catch(_){}}} // finish Edit Path first, or it keeps the Stroke panel hidden
           if(t){selectedStrokeId=t.id;selected=null;multiSel=null;mode='edit';try{syncMode();}catch(e){}try{syncStrokeSelectionUI();updateSelectedControls();}catch(e){}if(q.length>1)setStatus('Piece '+(q.indexOf(t)+1)+' of '+q.length+' on this layer. Tap the layer again for the next piece.');}
@@ -8594,6 +8598,19 @@ function selectLayerArtwork(layerId){
   setMulti(sids,[],null);selAddArmed=false;groupInsideId=null;
   syncStrokeSelectionUI();updateSelectedControls();redraw();
   setStatus('⤢ Whole layer "'+layer.name+'" selected ('+sids.length+' strokes). Drag the corner handles to resize, the round handle to turn it, or drag inside to move it.');
+}
+// Selects everything that sits on the given layers (strokes and motifs) so it shows on the canvas with the box and handles. Returns false when there is nothing to select.
+function selectLayersOnCanvas(layerIds){
+  const ids=new Set(layerIds),open=new Set(layers.filter(l=>ids.has(l.id)&&!l.locked&&l.visible!==false).map(l=>l.id));
+  const sids=strokes.filter(s=>open.has(s.layerId)&&s.points&&s.points.length&&!s.text&&s.brushId!=='eraser'&&s.brushId!=='smudge'&&!s.fillOf&&!hiddenStrokeIds.has(s.id)).map(s=>s.id);
+  const pids=placed.filter(p=>p.img&&open.has(p.layerId)&&!p.hidden).map(p=>p.id);
+  if(sids.length+pids.length<1)return false;
+  try{if(pathEditStrokeId)commitEditPath();}catch(e){}
+  mode='edit';try{syncMode();}catch(e){}
+  setMulti(sids,pids,null);selAddArmed=false;groupInsideId=null;
+  try{syncStrokeSelectionUI();updateSelectedControls();}catch(e){}
+  try{updateGroupBox();}catch(e){}
+  return true;
 }
 function deleteMultiSel(){
   if(!multiSel)return;
