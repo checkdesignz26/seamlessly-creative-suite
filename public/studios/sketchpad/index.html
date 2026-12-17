@@ -253,6 +253,7 @@ input[type=range]::-moz-range-thumb{width:20px;height:20px;border-radius:50%;bac
 .pj-thumb{aspect-ratio:1/1;background:#fff center/cover no-repeat;cursor:pointer;position:relative;display:flex;align-items:center;justify-content:center;font-size:42px;color:#999}
 .pj-badge{position:absolute;top:8px;left:8px;background:var(--pink);color:#000;border-radius:999px;padding:3px 10px;font-size:12px;font-weight:900}
 .pj-info{padding:10px 12px 2px}.pj-name{font-weight:900;font-size:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.pj-meta{font-size:12px;opacity:.72;margin-top:2px}
+.pj-acts .pj-more{flex:0 0 52px;font-size:20px;font-weight:900}
 .pj-acts{display:flex;flex-wrap:wrap;gap:6px;padding:8px 10px 12px}.pj-acts .btn{flex:1 1 auto;min-height:42px;padding:6px 8px;font-size:13px}
 .pj-empty{text-align:center;padding:48px 16px;opacity:.9}.pj-empty-t{font-size:20px;font-weight:900;margin-bottom:6px}
 .pj-back{position:fixed;inset:0;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;z-index:300;padding:16px}
@@ -1047,7 +1048,7 @@ details.selsame{margin-top:8px}.sel-motif-only{display:contents}.selgrid .selmul
     </section>
     <section class="section" id="layersSection">
       <div class="section-title">📚 Layers</div>
-      <div class="row" style="margin:4px 0 8px;"><button id="layerSelBtn" class="btn mini" style="flex:1" title="Tick several layers to group or merge them">☑ Select layers</button><button id="ownLayerBtn" class="btn mini" style="flex:1" title="Put every grouped piece (a flower with its petals, fills and paint inside) on a layer of its own">📚 Each group on its own layer</button><button id="dupFillBtn" class="btn mini" style="flex:1" title="Delete colour fills that sit exactly on top of an identical fill, and the empty layers they leave behind">🧹 Remove duplicate fills</button></div>
+      <div class="row" style="margin:4px 0 8px;"><button id="layerSelBtn" class="btn mini" style="flex:1" title="Tick several layers to group or merge them">☑ Select layers</button><button id="layerMoreBtn" class="btn mini" type="button" aria-haspopup="menu" aria-label="More layer actions" title="More layer actions" style="flex:0 0 48px;min-height:40px;font-size:18px;font-weight:900">⋯</button><button id="ownLayerBtn" class="btn mini" style="flex:1" title="Put every grouped piece (a flower with its petals, fills and paint inside) on a layer of its own">📚 Each group on its own layer</button><button id="dupFillBtn" class="btn mini" style="flex:1" title="Delete colour fills that sit exactly on top of an identical fill, and the empty layers they leave behind">🧹 Remove duplicate fills</button></div>
       <div id="autoLayerRow" style="margin:0 0 8px;"><div style="display:flex;align-items:center;gap:6px;margin-bottom:4px"><span style="font-weight:800;font-size:12px">🗂 New layer for each object</span><button id="autoLayerHelpBtn" class="btn mini" type="button" aria-label="What does this do?" style="min-width:28px">?</button></div><div id="autoLayerHelp" class="hint" hidden style="margin-bottom:6px">Like Affinity Designer: every new shape, stroke or piece of text gets a layer of its own. Add Layer still makes an empty layer by hand.</div><div style="display:flex;gap:6px"><button class="btn mini al-btn" data-al="off" style="flex:1;min-height:40px">Off</button><button class="btn mini al-btn" data-al="shapes" style="flex:1;min-height:40px">Shapes &amp; text</button><button class="btn mini al-btn" data-al="all" style="flex:1;min-height:40px">Everything</button></div></div>
       <div id="layerSelBar" style="display:none;margin:0 0 8px;"><div id="layerSelCount" class="hint" style="margin:0 0 6px"></div><div class="row" style="gap:6px;flex-wrap:wrap"><button id="layerGroupBtn" class="btn mini" style="flex:1" title="Put the ticked layers into one folder">📁 Group</button><button id="layerMergeBtn" class="btn mini" style="flex:1" title="Join the ticked layers (they must sit next to each other) into one layer">⤵ Merge</button><button id="layerUngroupBtn" class="btn mini" style="flex:1" title="Take the ticked layers out of their group">Ungroup</button><button id="layerDelSelBtn" class="btn mini" style="flex:1" title="Delete every ticked layer">🗑 Delete</button></div></div>
       <div id="layersList"></div>
@@ -1716,7 +1717,7 @@ const canvas=document.getElementById('canvas'),mainCtx=canvas.getContext('2d'),w
 try{if(/[?&]suite\b/.test(location.search)||window.self!==window.top)document.documentElement.classList.add('in-suite');}catch(e){}
 if(window.navigator.standalone)document.documentElement.classList.add('is-standalone');
 const W=1800,H=1800,TILE=780,C=(W-TILE)/2;let TW=TILE,TH=TILE,CX=C,CY=C; // TILE = the tile's LONG side (always 780); TW x TH is the real repeat tile (rectangular cards), centred on the canvas
-const APP_V='v568'; // keep in step with CACHE in sw.js
+const APP_V='v568-dev'; // keep in step with CACHE in sw.js
 let viewLocked=(function(){try{return localStorage.getItem('sp-viewLock')==='1';}catch(e){return false;}})(); // Lock view: finger pan / pinch no longer move the canvas
 let rotLocked=(function(){try{return localStorage.getItem('sp-rotLock')!=='0';}catch(e){return true;}})();
 let zoom=1,panX=0,panY=0,rot=0,showTiling=true,showGuides=sessionStorage.getItem('sp-showGuides')==='1',layout='grid',mode='draw';
@@ -15998,7 +15999,7 @@ window.addEventListener('resize',updateBaseScale);
 // mockupStudioDB — origin-scoped, independent of the Seamlessly Creative suite's shared library.
 const DOC_DB_NAME='pkmSketchDocDB',DOC_STORE='doc',DOC_KEY='current';
 let docDBPromise=null;
-function openDocDB(){if(!docDBPromise)docDBPromise=new Promise((resolve,reject)=>{const req=indexedDB.open(DOC_DB_NAME,3);req.onupgradeneeded=()=>{const db=req.result;[DOC_STORE,'projects','projdocs','folders','timelapse'].forEach(n=>{if(!db.objectStoreNames.contains(n))db.createObjectStore(n);});};req.onsuccess=()=>{req.result.onversionchange=()=>{req.result.close();docDBPromise=null;};resolve(req.result);};req.onerror=()=>reject(req.error);req.onblocked=()=>reject(new Error('Storage is blocked by another open tab — close other Pattern Sketch tabs and reload.'));});return docDBPromise;}
+function openDocDB(){if(!docDBPromise)docDBPromise=new Promise((resolve,reject)=>{const req=indexedDB.open(DOC_DB_NAME,3);req.onupgradeneeded=()=>{const db=req.result;[DOC_STORE,'projects','projdocs','folders','timelapse'].forEach(n=>{if(!db.objectStoreNames.contains(n))db.createObjectStore(n);});};req.onsuccess=()=>{req.result.onversionchange=()=>{req.result.close();docDBPromise=null;};req.result.onclose=()=>{docDBPromise=null;};resolve(req.result);};req.onerror=()=>reject(req.error);req.onblocked=()=>reject(new Error('Storage is blocked by another open tab — close other Pattern Sketch tabs and reload.'));});return docDBPromise;}
 // setSaveStatus drives #saveStatusPill: 'saving' shows a transient in-progress state, 'saved'
 // shows the time of the last successful save (ticking visibly so the user always has a fresh
 // answer to "did my work actually save?"), and 'failed' turns the pill red rather than failing
@@ -16062,7 +16063,8 @@ function buildDocObject(){
 // backup whenever it is 10+ minutes old or the new state is much smaller than it.
 let autosaveBlocked=true,lastScore=0,lastBackupAt=0;
 function docScore(d){return d?((d.strokesJSON||'').length+(d.placedJSON||'').length+(d.motifs||[]).reduce((n,m)=>n+(m.src||'').length+5000,0)):0;}
-function idbReq(store,mode,fn){return openDocDB().then(db=>new Promise((res,rej)=>{const tx=db.transaction(store,mode);const r=fn(tx.objectStore(store));tx.oncomplete=()=>res(r&&r.result);tx.onerror=()=>rej(tx.error);tx.onabort=()=>rej(tx.error||new Error('Transaction aborted'));}));}
+function idbStale(e){return !!e&&(e.name==='InvalidStateError'||/connection is closing|database.*closed/i.test(String(e.message||'')));}
+function idbReq(store,mode,fn,_retry){return openDocDB().then(db=>new Promise((res,rej)=>{const tx=db.transaction(store,mode);const r=fn(tx.objectStore(store));tx.oncomplete=()=>res(r&&r.result);tx.onerror=()=>rej(tx.error);tx.onabort=()=>rej(tx.error||new Error('Transaction aborted'));})).catch(e=>{if(!_retry&&idbStale(e)){docDBPromise=null;return idbReq(store,mode,fn,1);}throw e;});}
 // ---- Projects -----------------------------------------------------------------------------------
 // A project = one record in `projects` (small: name, folder, thumbnail, dates — cheap to list) plus
 // one full editable document in `projdocs` (the exact buildDocObject() payload that Quick Save and the
@@ -16076,10 +16078,10 @@ const dbAll=s=>idbReq(s,'readonly',st=>st.getAll()).then(r=>r||[]);
 const dbGet=(s,k)=>idbReq(s,'readonly',st=>st.get(k));
 const dbPut=(s,v,k)=>idbReq(s,'readwrite',st=>st.put(v,k));
 const dbDel=(s,k)=>idbReq(s,'readwrite',st=>st.delete(k));
-function idbMulti(names,fn){if(window.__spFailWrites)return Promise.reject(new Error('simulated storage failure'));return openDocDB().then(db=>new Promise((res,rej)=>{
-  const tx=db.transaction(names,'readwrite');const o={};names.forEach(n=>o[n]=tx.objectStore(n));
+function idbMulti(names,fn,_retry){if(window.__spFailWrites)return Promise.reject(new Error('simulated storage failure'));let started=false;return openDocDB().then(db=>new Promise((res,rej)=>{
+  const tx=db.transaction(names,'readwrite');started=true;const o={};names.forEach(n=>o[n]=tx.objectStore(n));
   try{fn(o);}catch(e){try{tx.abort();}catch(_){}rej(e);return;}
-  tx.oncomplete=()=>res();tx.onerror=()=>rej(tx.error);tx.onabort=()=>rej(tx.error||new Error('Transaction aborted'));}));}
+  tx.oncomplete=()=>res();tx.onerror=()=>rej(tx.error);tx.onabort=()=>rej(tx.error||new Error('Transaction aborted'));})).catch(e=>{if(!_retry&&!started&&idbStale(e)){docDBPromise=null;return idbMulti(names,fn,1);}throw e;});}
 function queueJob(fn){const job=saveChain.then(fn,fn);saveChain=job.then(()=>{},()=>{});return job;}
 function blankDoc(lay,tile,phys,preview){
   const dl=defaultLayers();
@@ -16579,12 +16581,14 @@ let pjView='recent';
 const pjEl=(tag,cls,txt)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(txt!=null)e.textContent=txt;return e;};
 function buildProjectsUI(){
   const ov=pjEl('div');ov.id='projOverlay';
-  ov.innerHTML='<div class="pj-head"><div class="pj-title">📁 Projects</div><button id="pjNew" class="btn primary pj-big">➕ New Project</button><button id="pjNewFolder" class="btn">📁 New Folder</button><button id="pjBackup" class="btn">💾 Back up all</button><label class="btn" for="pjImportInput" style="cursor:pointer">📥 Import / restore</label><input id="pjImportInput" type="file" style="display:none"><button id="pjClose" class="btn">✕ Close</button></div><div id="pjChips" class="pj-chips"></div><div id="pjBody" class="pj-body"></div>';
+  ov.innerHTML='<div class="pj-head"><div class="pj-title">📁 Projects</div><button id="pjNew" class="btn primary pj-big">➕ New Project</button><button id="pjMore" class="btn" aria-haspopup="menu" aria-label="More project actions" title="Back up, import, restore" style="min-width:52px;font-size:20px;font-weight:900">⋯</button><input id="pjImportInput" type="file" style="display:none"><button id="pjClose" class="btn">✕ Close</button></div><div id="pjChips" class="pj-chips"></div><div id="pjBody" class="pj-body"></div>';
   document.body.appendChild(ov);
   ov.addEventListener('keydown',e=>{e.stopPropagation();});
   $('pjNew').onclick=()=>newProjectFlow(pjView.startsWith('f:')?pjView.slice(2):null);
-  $('pjNewFolder').onclick=newFolder;
-  $('pjBackup').onclick=backupAll;
+  $('pjMore').onclick=()=>tbMenu($('pjMore'),[
+    {label:'💾 Back up all',sub:'one file with every project',run:backupAll},
+    {label:'📥 Import / restore',sub:'a project or a backup file',run:()=>$('pjImportInput').click()}
+  ]);
   $('pjClose').onclick=()=>closeProjects();
   $('pjImportInput').onchange=e=>{const f=e.target.files&&e.target.files[0];e.target.value='';if(f)importProjectFile(f,pjView.startsWith('f:')?pjView.slice(2):null);};
 }
@@ -16641,18 +16645,8 @@ async function renderProjects(){
       const bb=pjEl('button','btn primary','Back up now');bb.onclick=backupAll;bar2.appendChild(bb);body.appendChild(bar2);
     }
   }
-  if(activeProject&&pjView!=='trash'){
-    const cur=pjEl('div','pj-cur');
-    cur.appendChild(pjEl('div','pj-hero-k','Current project'));
-    cur.appendChild(pjEl('div','pj-cur-n','📄 '+activeProject.name));
-    const q=colActive();
-    if(coll&&coll.list.length>1&&q)cur.appendChild(pjEl('div','pj-meta','Editing pattern “'+q.name+'” · '+coll.list.length+' patterns in this project'));
-    const pill=$('saveStatusPill');if(pill&&pill.textContent)cur.appendChild(pjEl('div','pj-meta',pill.textContent));
-    const grid=pjEl('div','pj-cur-grid');
-    tbProjectItems().forEach(it=>{if(it.sep||it.head||it.disabled&&false)return;if(/^Saved|^Saving|^Unsaved/.test(it.label||''))return;const b=pjEl('button','btn',it.label);if(it.disabled)b.disabled=true;if(it.sub)b.title=it.sub;b.onclick=()=>{closeProjects(true);try{it.run&&it.run();}catch(e){console.warn(e);}};grid.appendChild(b);});
-    cur.appendChild(grid);body.appendChild(cur);
-  }
   const h=pjEl('div','pj-h',head);body.appendChild(h);
+  if(pjView==='all'){bar=pjEl('div','pj-bar');const nf=pjEl('button','btn','📁 New Folder');nf.onclick=newFolder;bar.appendChild(nf);}
   if(bar)body.appendChild(bar);
   if(pjView==='trash'&&trash.length){const e=pjEl('button','btn danger','Empty Trash');e.style.marginBottom='12px';e.onclick=()=>deleteForever(trash.map(m=>m.id),'All '+trash.length+' project'+(trash.length===1?'':'s')+' in the Trash');body.appendChild(e);}
   if(!list.length){
@@ -16679,7 +16673,18 @@ async function renderProjects(){
     const acts=pjEl('div','pj-acts');
     const A=(label,fn,cls)=>{const b=pjEl('button','btn'+(cls?' '+cls:''),label);b.onclick=fn;acts.appendChild(b);};
     if(pjView==='trash'){A('↩️ Restore',()=>restoreProject(m.id),'primary');A('Delete forever',()=>deleteForever([m.id],'“'+m.name+'”'),'danger');}
-    else{A(isCur?'Continue':'Open',()=>switchToProject(m.id),'primary');A('Rename',()=>renameProject(m.id));A('Duplicate',()=>duplicateProject(m.id));A('Move',()=>moveProject(m.id));A('Export',()=>exportProject(m.id));A('Delete',()=>trashProject(m.id));}
+    else{A(isCur?'Continue':'Open',()=>switchToProject(m.id),'primary');
+      const more=pjEl('button','btn pj-more','⋯');more.type='button';more.setAttribute('aria-label','More actions for '+m.name);more.setAttribute('aria-haspopup','menu');
+      more.onclick=()=>tbMenu(more,[
+        {head:m.name},
+        {label:'✏️ Rename',run:()=>renameProject(m.id)},
+        {label:'⬇️ Download Project',sub:'.json file',run:()=>exportProject(m.id)},
+        isCur?{label:'🕘 Earlier Saves',sub:'automatic earlier versions',run:()=>{closeProjects(true);pressLegacy('backupsBtn')();}}:null,
+        {sep:1},
+        {label:'⧉ Duplicate',run:()=>duplicateProject(m.id)},
+        {label:'📁 Move to folder…',run:()=>moveProject(m.id)},
+        {label:'🗑️ Delete',sub:'moves to Trash',run:()=>trashProject(m.id)}
+      ]);acts.appendChild(more);}
     card.appendChild(acts);grid.appendChild(card);
   });
 }
@@ -17243,6 +17248,11 @@ $('backupsBtn').onclick=async()=>{
   }catch(e){host.textContent='Could not read earlier saves.';}
 };
 $('newBlankBtn').onclick=()=>{$('backupsPanel').style.display='none';newProjectFlow(null);};
+$('layerMoreBtn').onclick=()=>tbMenu($('layerMoreBtn'),[
+  {head:'Layer actions'},
+  {label:'🔤 Give each text its own layer',disabled:!activeProject,run:()=>txTidyLayers()},
+  {label:'🧹 Remove empty layers',sub:'left over from one-layer-per-stroke',disabled:!activeProject,run:()=>{const n=pruneEmptyLayers('named');if(n){pushHist();redraw();}setStatus(n?'🧹 Removed '+n+' empty layer'+(n===1?'':'s')+'. Undo brings them back.':'No empty Stroke or Shape layers to remove.');}}
+]);
 $('backupsClose').onclick=()=>{$('backupsPanel').style.display='none';};
 // ---- Toolbar menus (two-row toolbar) ---------------------------------------------------------------------------
 // The original buttons still exist (hidden in #tbLegacy) and keep every handler; the menu items below simply press them,
@@ -17855,27 +17865,6 @@ function tbMenu(anchor,items){
   tbOpen={el,anchor};try{anchor.setAttribute('aria-expanded','true');}catch(e){}
 }
 const pressLegacy=id=>()=>{const b=$(id);if(b)b.click();};
-function tbProjectItems(){
-  const nm=activeProject?activeProject.name:'No project open';
-  return [
-    {head:nm},
-    {label:(()=>{const t=$('saveStatusPill').textContent;return t&&!/^Saved/.test(t)?t:(lastSavedAt?'Saved '+new Date(lastSavedAt).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'}):(t||'Saved'));})(),disabled:true},
-    {label:'🗂 Pattern collection',sub:(coll&&coll.list.length>1)?coll.list.length+' patterns':'add more patterns',disabled:!activeProject,run:colOpenStrip},
-    {label:'✏️ Rename project',disabled:!activeProject,run:()=>{if(activeProject)renameProject(activeProject.id);}},
-    {sep:1},
-    {label:'➕ New Project',run:pressLegacy('newProjectBtn')},
-    {label:'💾 Save',sub:'',disabled:!activeProject,run:pressLegacy('quickSaveBtn')},
-    {label:'⬇️ Download Project',sub:'.json backup',run:pressLegacy('downloadProjectBtn')},
-    {label:'📥 Import Project',sub:'from a file',run:()=>$('openProjectInput').click()},
-    {sep:1},
-    {label:'✨ Trace Image to Vector…',sub:'picture → shapes',run:()=>openTraceImage()},
-    {label:'🕘 Earlier Saves',disabled:!activeProject,run:pressLegacy('backupsBtn')},
-    {label:'📐 Resize project…',disabled:!activeProject,run:()=>resizeProjectFlow()},
-    {label:'🔲 Watermark grid…',disabled:!activeProject,run:()=>watermarkGridFlow()},
-    {label:'🔤 Give each text its own layer',disabled:!activeProject,run:()=>txTidyLayers()},
-    {label:'🧹 Remove empty layers',sub:'left over from one-layer-per-stroke',disabled:!activeProject,run:()=>{const n=pruneEmptyLayers('named');if(n){pushHist();redraw();}setStatus(n?'🧹 Removed '+n+' empty layer'+(n===1?'':'s')+'. Undo brings them back.':'No empty Stroke or Shape layers to remove.');}},
-  ];
-}
 function hasClip(){try{const d=JSON.parse(localStorage.getItem('sp-clip')||'null');return !!(d&&d.strokes&&d.strokes.length);}catch(e){return false;}}
 function tbExportMenu(){
   tbMenu($('exportMenuBtn'),[
@@ -17884,6 +17873,8 @@ function tbExportMenu(){
     {label:'📐 Export image, custom size…',sub:'width, height, transparent',run:expOpen},
     {label:'🖼️ Export card (hi-res PNG)…',sub:'for selling / printing',run:pressLegacy('exportHiBtn')},
     {label:'🖋️ Export SVG (vector)…',sub:'choose size',run:pressLegacy('exportSvgBtn')},
+    {sep:1},
+    {label:'🔲 Watermark grid…',sub:'adds a Watermark layer to your artwork',disabled:!activeProject,run:()=>watermarkGridFlow()},
   ]);
 }
 // keep the Select button honest about an active selection tool
@@ -18027,7 +18018,11 @@ function tbMovedItems(btn){
   return out;
 }
 function tbSettingsItems(btn){
-  const items=[{head:'Settings'},{head:'Drawing'},
+  const items=[{head:'Settings'},{head:'Project'},
+    {label:'💾 Save',sub:(()=>{const t=$('saveStatusPill').textContent;return t&&!/^Saved/.test(t)?t:(lastSavedAt?'Saved '+new Date(lastSavedAt).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'}):'');})(),disabled:!activeProject,run:pressLegacy('quickSaveBtn')},
+    {label:'🕘 Earlier saves',disabled:!activeProject,run:pressLegacy('backupsBtn')},
+    {label:'📐 Resize project…',disabled:!activeProject,run:()=>resizeProjectFlow()},
+    {sep:1},{head:'Drawing'},
     {label:'Draw with finger',sw:!!fingerDraw,keep:true,help:'On: one finger uses the selected tool and two fingers pan and zoom. Off: only the Apple Pencil draws, and fingers pan and zoom.',run:()=>setFingerDraw(!fingerDraw)},
     {label:'Hold to snap shapes',sw:!!holdSnap,keep:true,help:'Pause the pencil at the end of a drawing and it turns into a clean ellipse, square or line. Turn off to keep leaf-like freehand shapes.',run:()=>{holdSnap=!holdSnap;try{localStorage.setItem('sp-holdSnap',holdSnap?'1':'0');}catch(e){}setStatus(holdSnap?'✨ Hold to snap shapes is on: pausing the pencil at the end of a drawing makes a clean shape.':'✨ Hold to snap shapes is off: your freehand shapes stay as you drew them.');}},
     {label:'Auto-straighten long lines',sw:!!autoStraight,keep:true,help:'A long, nearly straight line snaps to a clean horizontal or vertical line. Undo removes it.',run:()=>{autoStraight=!autoStraight;try{localStorage.setItem('sp-autoStraight',autoStraight?'1':'0');}catch(e){}setStatus(autoStraight?'📏 Auto-straighten is on: long, nearly straight lines snap to horizontal or vertical.':'📏 Auto-straighten is off.');}},
@@ -18059,6 +18054,7 @@ function tbCanvasItems(btn){
     ]},
     {sep:1},
     {label:'Tiling',sw:tilingOn,keep:true,side:tilingOn?{label:lay.charAt(0).toUpperCase()+lay.slice(1)+' ▾',run:()=>$('tbRepeatPill').click()}:null,run:()=>$('tilingBtn').click()},
+    {label:'🗂 Pattern collection',sub:(coll&&coll.list.length>1)?coll.list.length+' patterns':'add more patterns',disabled:!activeProject,run:colOpenStrip},
     {label:'Symmetry',sub:symOn?symMode.charAt(0).toUpperCase()+symMode.slice(1):'Off',on:symOn,run:()=>$('symToggle').click()},
     {label:'Guides',sw:!!showGuides,keep:true,run:()=>$('viewGuidesBtn').click()},
     {sect:'View options',items:[
