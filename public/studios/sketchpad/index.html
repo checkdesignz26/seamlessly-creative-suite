@@ -1811,7 +1811,7 @@ const canvas=document.getElementById('canvas'),mainCtx=canvas.getContext('2d'),w
 try{if(/[?&]suite\b/.test(location.search)||window.self!==window.top)document.documentElement.classList.add('in-suite');}catch(e){}
 if(window.navigator.standalone)document.documentElement.classList.add('is-standalone');
 const W=1800,H=1800,TILE=780,C=(W-TILE)/2;let TW=TILE,TH=TILE,CX=C,CY=C; // TILE = the tile's LONG side (always 780); TW x TH is the real repeat tile (rectangular cards), centred on the canvas
-const APP_V='v583'; // keep in step with CACHE in sw.js
+const APP_V='v585'; // keep in step with CACHE in sw.js
 let viewLocked=(function(){try{return localStorage.getItem('sp-viewLock')==='1';}catch(e){return false;}})(); // Lock view: finger pan / pinch no longer move the canvas
 let rotLocked=(function(){try{return localStorage.getItem('sp-rotLock')!=='0';}catch(e){return true;}})();
 let zoom=1,panX=0,panY=0,rot=0,showTiling=true,showGuides=sessionStorage.getItem('sp-showGuides')==='1',layout='grid',mode='draw';
@@ -9727,6 +9727,105 @@ window.__sketchpadShadow=(id,kind,op)=>{const o=strokes.find(x=>x.id===id);if(!o
     if(hit){selectedStrokeId=hit.id;selected=null;multiSel=null;window.__shLast=hit.id;mode='edit';try{syncMode();}catch(_){}try{syncStrokeSelectionUI();updateSelectedControls();}catch(_){}}
     setStatus('✏️ Motif opened for editing'+(hit?' and its colour selected — tap Add shadow.':' — tap the colour you want to shade.')+' Press Done at the top when finished.');
     return hit||true;}catch(e){return null;}};
+  // Shade PAINT: raster brushes (Gouache, Watercolour...) have no outline to cut a shadow from. Trace the painted area under the tap into an invisible
+  // fill shape (kept in that same layer, so the shadow follows the paint's own soft edges) and let the normal Add shadow / Add highlight use it.
+  const shFromPaint=pt=>{
+    try{
+      if(editingMotifId)return null;
+      // 1) Paint made of separate strokes (petals of a flower...): shade just the tapped stroke(s), not everything that touches it.
+      {
+        const lay=id=>layers.find(l=>l.id===id),pad=24;
+        const isR=q=>{try{const st=q.settings||BrushEngine.getSettings(q.brushId);return st&&st.engine==='raster';}catch(e){return false;}};
+        const ok=q=>!q.fillColor&&!q.shadowOf&&!q.shProxy&&!q.text&&q.brushId!=='eraser'&&q.points&&q.points.length>1&&isR(q)&&!q.clipStrokeId&&(()=>{const L=lay(q.layerId);return L&&L.visible!==false&&!L.locked&&!L.shadowLayer;})();
+        const near=q=>{let x0=1e9,y0=1e9,x1=-1e9,y1=-1e9;for(const o of q.points){if(o.x<x0)x0=o.x;if(o.x>x1)x1=o.x;if(o.y<y0)y0=o.y;if(o.y>y1)y1=o.y;}const sz=(q.settings&&q.settings.size)||60;const m=sz+pad;return pt.x>=x0-m&&pt.x<=x1+m&&pt.y>=y0-m&&pt.y<=y1+m;};
+        const k=Math.min(1,900/Math.max(W,H)),w=Math.round(W*k),h=Math.round(H*k);
+        const sc=document.createElement('canvas');sc.width=w;sc.height=h;const sx=sc.getContext('2d',{willReadFrequently:true});
+        const draw=list=>{sx.setTransform(1,0,0,1,0,0);sx.clearRect(0,0,w,h);sx.setTransform(k,0,0,k,0,0);list.forEach(q=>{try{renderStrokeClipped(sx,q,BrushEngine.getBrush(q.brushId),q.settings||BrushEngine.getSettings(q.brushId));}catch(e){}});sx.setTransform(1,0,0,1,0,0);};
+        const px=Math.round(pt.x*k),py=Math.round(pt.y*k),TH_=40;
+        const hitAt=d=>{for(let r=0;r<=4;r++)for(let dy=-r;dy<=r;dy++)for(let dx=-r;dx<=r;dx++){const x=px+dx,y=py+dy;if(x<0||y<0||x>=w||y>=h)continue;if(d[(y*w+x)*4+3]>TH_)return [x,y];}return null;};
+        const cand=strokes.filter(q=>ok(q)&&near(q));
+        for(let ci=cand.length-1;ci>=0;ci--){
+          const q0=cand[ci];
+          // the whole group if the petal is a group, else just this stroke (plus its later strokes that overlap are NOT included)
+          const mine=q0.groupId?strokes.filter(q=>q.groupId===q0.groupId&&ok(q)):[q0];
+          draw(mine);const id=sx.getImageData(0,0,w,h),d=id.data,hp=hitAt(d);if(!hp)continue;
+          // the paint above it hides the tapped spot? then this petal is not what you tapped
+          const above=strokes.slice(strokes.indexOf(mine[mine.length-1])+1).filter(q=>ok(q)&&near(q)&&!mine.includes(q));
+          if(above.length){draw(above);const d2=sx.getImageData(0,0,w,h).data;if(d2[(hp[1]*w+hp[0])*4+3]>200)continue;draw(mine);}
+          const mask=new Uint8Array(w*h),stack=[hp[1]*w+hp[0]];mask[stack[0]]=1;let n=0,R=0,G=0,B=0,A=0;
+          while(stack.length){const i=stack.pop();n++;const o=i*4,a=d[o+3];R+=d[o]*a;G+=d[o+1]*a;B+=d[o+2]*a;A+=a;const x=i%w,y=(i-x)/w;
+            if(x>0&&!mask[i-1]&&d[(i-1)*4+3]>TH_){mask[i-1]=1;stack.push(i-1);}
+            if(x<w-1&&!mask[i+1]&&d[(i+1)*4+3]>TH_){mask[i+1]=1;stack.push(i+1);}
+            if(y>0&&!mask[i-w]&&d[(i-w)*4+3]>TH_){mask[i-w]=1;stack.push(i-w);}
+            if(y<h-1&&!mask[i+w]&&d[(i+w)*4+3]>TH_){mask[i+w]=1;stack.push(i+w);}}
+          if(n<30)continue;
+          const hex='#'+[R,G,B].map(v=>Math.max(0,Math.min(255,Math.round(v/Math.max(1,A)))).toString(16).padStart(2,'0')).join('');
+          const shapes=vtMaskToShapes(w,h,mask,1.2,20,2,hex);if(!shapes.length)continue;
+          shapes.sort((a,b)=>b.nodes.length-a.nodes.length);const s0=shapes[0];
+          const T=nodes=>nodes.map(o=>({...o,x:o.x/w*W,y:o.y/h*H}));
+          let nodes=T(s0.nodes),pts=nodesToPoints(nodes,true),useNodes=nodes;
+          if(s0.holes&&s0.holes.length){let poly=pts.slice(0,-1);s0.holes.forEach(hn=>{poly=vtBridge(poly,nodesToPoints(T(hn),true).slice(0,-1));});pts=poly.concat([poly[0]]);useNodes=null;}
+          const L=lay(q0.layerId);
+          const old=strokes.find(q=>q.shProxy&&q.shFor===q0.id);
+          if(old){selectedStrokeId=old.id;}
+          else{
+            const st={id:crypto.randomUUID(),brushId:activeBrushId,layerId:L.id,color:hex,fillColor:hex,fillOpacity:0,settings:null,points:pts,nodes:useNodes,closed:true,clipStrokeId:null,shape:null,noStroke:true,shProxy:true,shFor:q0.id};
+            const at=strokes.indexOf(mine[mine.length-1]);strokes.splice(at+1,0,st);rebuildLayer(L.id);selectedStrokeId=st.id;
+          }
+          selected=null;multiSel=null;window.__shLast=selectedStrokeId;mode='edit';
+          try{syncMode();}catch(_){}try{syncStrokeSelectionUI();updateSelectedControls();}catch(_){}try{renderLayersList();}catch(_){}try{redraw();}catch(_){}
+          setStatus('🎨 That painted shape on "'+L.name+'" is selected. Now tap Add shadow or Add highlight.');
+          return true;
+        }
+      }
+      // 2) Anything else (a blob of paint that is not one stroke): the connected painted area on the layer
+      const cands=[];for(let i=layers.length-1;i>=0;i--){const L=layers[i];if(L.visible===false||L.locked||L.shadowLayer)continue;cands.push(L);}
+      for(const L of cands){
+        try{if(L.asleep)wakeLayer(L);}catch(e){}
+        const cv=L.canvas;if(!cv||!cv.width||cv===_dummyCv)continue;
+        const k=Math.min(1,900/Math.max(cv.width,cv.height)),w=Math.max(8,Math.round(cv.width*k)),h=Math.max(8,Math.round(cv.height*k));
+        const sc=document.createElement('canvas');sc.width=w;sc.height=h;const sx=sc.getContext('2d',{willReadFrequently:true});
+        sx.drawImage(cv,0,0,w,h);
+        const px=Math.round(pt.x/W*w),py=Math.round(pt.y/H*h);
+        if(px<0||py<0||px>=w||py>=h)continue;
+        const id=sx.getImageData(0,0,w,h),d=id.data,TH_=40;
+        // the tap can land a hair off the paint's soft edge: look a few pixels around it
+        let sxp=-1,syp=-1;
+        for(let r=0;r<=4&&sxp<0;r++)for(let dy=-r;dy<=r&&sxp<0;dy++)for(let dx=-r;dx<=r;dx++){const x=px+dx,y=py+dy;if(x<0||y<0||x>=w||y>=h)continue;if(d[(y*w+x)*4+3]>TH_){sxp=x;syp=y;break;}}
+        if(sxp<0)continue;
+        // the connected painted blob that was tapped
+        const mask=new Uint8Array(w*h),stack=[syp*w+sxp];mask[syp*w+sxp]=1;
+        let n=0,R=0,G=0,B=0,A=0;
+        while(stack.length){const i=stack.pop();n++;const o=i*4,a=d[o+3];R+=d[o]*a;G+=d[o+1]*a;B+=d[o+2]*a;A+=a;
+          const x=i%w,y=(i-x)/w;
+          if(x>0&&!mask[i-1]&&d[(i-1)*4+3]>TH_){mask[i-1]=1;stack.push(i-1);}
+          if(x<w-1&&!mask[i+1]&&d[(i+1)*4+3]>TH_){mask[i+1]=1;stack.push(i+1);}
+          if(y>0&&!mask[i-w]&&d[(i-w)*4+3]>TH_){mask[i-w]=1;stack.push(i-w);}
+          if(y<h-1&&!mask[i+w]&&d[(i+w)*4+3]>TH_){mask[i+w]=1;stack.push(i+w);}
+        }
+        if(n<30)continue;
+        const hex='#'+[R,G,B].map(v=>Math.max(0,Math.min(255,Math.round(v/Math.max(1,A)))).toString(16).padStart(2,'0')).join('');
+        const shapes=vtMaskToShapes(w,h,mask,1.2,20,2,hex);
+        if(!shapes.length)continue;
+        shapes.sort((a,b)=>b.nodes.length-a.nodes.length);const s0=shapes[0];
+        const T=nodes=>nodes.map(q=>({...q,x:q.x/w*W,y:q.y/h*H}));
+        let nodes=T(s0.nodes),pts=nodesToPoints(nodes,true),useNodes=nodes;
+        if(s0.holes&&s0.holes.length){let poly=pts.slice(0,-1);s0.holes.forEach(hn=>{poly=vtBridge(poly,nodesToPoints(T(hn),true).slice(0,-1));});pts=poly.concat([poly[0]]);useNodes=null;}
+        // tapping the same painted area again re-uses its shape (and its shadows)
+        const old=strokes.find(q=>q.shProxy&&q.layerId===L.id&&q.points&&pointInPolygon(pt.x,pt.y,q.points));
+        if(old){selectedStrokeId=old.id;}
+        else{
+          const st={id:crypto.randomUUID(),brushId:activeBrushId,layerId:L.id,color:hex,fillColor:hex,fillOpacity:0,settings:null,points:pts,nodes:useNodes,closed:true,clipStrokeId:null,shape:null,noStroke:true,shProxy:true};
+          insertStrokeBeneathLayerContent(st,L.id);rebuildLayer(L.id);selectedStrokeId=st.id;
+        }
+        selected=null;multiSel=null;window.__shLast=selectedStrokeId;mode='edit';
+        try{syncMode();}catch(_){}try{syncStrokeSelectionUI();updateSelectedControls();}catch(_){}try{renderLayersList();}catch(_){}try{redraw();}catch(_){}
+        setStatus('🎨 Painted area on "'+L.name+'" selected. Now tap Add shadow or Add highlight.');
+        return true;
+      }
+    }catch(e){console.warn('[shade paint]',e);}
+    return null;
+  };
   // Pick mode: the next tap on the canvas selects the colour fill under your finger, skipping outlines and face lines on top of it
   const pickOff=()=>{window.__shPick=false;g('shPick').classList.remove('active');g('shPick').textContent='🎯 Pick the colour to shade';};
   g('shPick').onclick=()=>{if(window.__shPick){pickOff();return;}window.__shPick=true;g('shPick').classList.add('active');g('shPick').textContent='👆 Now tap the coloured area… (tap here to cancel)';setStatus('🎯 Tap the colour you want to shade.');};
@@ -9737,7 +9836,7 @@ window.__sketchpadShadow=(id,kind,op)=>{const o=strokes.find(x=>x.id===id);if(!o
       const L=layers.find(l=>l.id===q.layerId);if(L&&(L.visible===false||L.locked))continue;
       if(q.regions?pointInMultiPolygon(pt.x,pt.y,q.regions):pointInPolygon(pt.x,pt.y,q.points)){hit=q;break;}}
     e.stopImmediatePropagation();e.preventDefault();pickOff();
-    if(!hit){if(shOpenMotif(pt))return;setStatus('No colour fill there. Try again, tapping inside the coloured area.');return;}
+    if(!hit){if(shOpenMotif(pt))return;if(shFromPaint(pt))return;setStatus('No colour or paint there. Try again, tapping on the coloured area.');return;}
     selectedStrokeId=hit.id;selected=null;multiSel=null;mode='edit';try{syncMode();}catch(_){}
     try{syncStrokeSelectionUI();updateSelectedControls();}catch(_){}
     const L=layers.find(l=>l.id===hit.layerId);setStatus('🎯 Selected the colour on "'+(L?L.name:'that layer')+'". Now tap Add shadow or Add highlight.');
@@ -9779,7 +9878,7 @@ window.__sketchpadShadow=(id,kind,op)=>{const o=strokes.find(x=>x.id===id);if(!o
       for(let i=strokes.length-1;i>=0;i--){const q=strokes[i];if(!q.fillColor||q.shadowOf||q.text||q.brushId==='eraser'||!q.points||q.points.length<3)continue;
         const L=layers.find(l=>l.id===q.layerId);if(L&&(L.visible===false||L.locked))continue;
         if(q.regions?pointInMultiPolygon(pt.x,pt.y,q.regions):pointInPolygon(pt.x,pt.y,q.points)){hit=q;break;}}
-      if(!hit){shOpenMotif(pt);return;}
+      if(!hit){if(!shOpenMotif(pt))shFromPaint(pt);return;}
       selectedStrokeId=hit.id;selected=null;multiSel=null;window.__shLast=hit.id;
       try{syncStrokeSelectionUI();updateSelectedControls();}catch(_){}
     },30);
